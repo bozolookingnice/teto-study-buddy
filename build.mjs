@@ -63,6 +63,24 @@ if (await exists(join(root, "src/stage3d.js"))) {
 }
 
 await cp(join(root, "src/assets"), join(dist, "assets"), { recursive: true });
+
+// The host copies every plugin asset into memory and Chromium intermittently
+// aborts a single 19 MB response. Serve the VRM as small parts instead.
+const vrmFile = join(dist, "assets/teto/kasane-teto/teto.vrm");
+if (await exists(vrmFile)) {
+  const bytes = await readFile(vrmFile);
+  const chunkSize = 1_500_000;
+  const parts = [];
+  for (let offset = 0, index = 0; offset < bytes.length; offset += chunkSize, index += 1) {
+    const name = `teto.vrm.part${String(index).padStart(2, "0")}`;
+    await writeFile(join(dist, "assets/teto/kasane-teto", name), bytes.subarray(offset, offset + chunkSize));
+    parts.push(name);
+  }
+  await writeFile(join(dist, "assets/teto/kasane-teto/teto.vrm.parts.json"), JSON.stringify({
+    bytes: bytes.length, mime: "model/gltf-binary", parts,
+  }) + "\n");
+  await rm(vrmFile, { force: true });
+}
 if (await exists(join(root, "styles.css"))) {
   await cp(join(root, "styles.css"), join(dist, "styles.css"));
 }

@@ -27,6 +27,48 @@ function el(tag, className = "", text = "") {
   return node;
 }
 
+/**
+ * Fetch a plugin asset as a Blob. XHR is used for the bundled VRM because
+ * Chromium intermittently aborts a 19 MB `fetch()` response after the 200
+ * headers even though the same URL succeeds through XHR. The host serves the
+ * whole file from memory; retrying `fetch` just repeats the abort.
+ */
+function assetBlob(url, timeout = 30_000) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("GET", url, true);
+    request.responseType = "blob";
+    request.timeout = timeout;
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300 && request.response instanceof Blob) {
+        resolve(request.response);
+      } else {
+        reject(new Error(`asset request failed (${request.status || "network error"})`));
+      }
+    };
+    request.onerror = () => reject(new Error("asset request failed"));
+    request.ontimeout = () => reject(new Error("asset request timed out"));
+    request.send();
+  });
+}
+
+/** Built-in VRMs are split into <2 MB parts by build.mjs. */
+async function assetBlobForPath(urlFor, path) {
+  if (!/\.vrm$/i.test(path)) return assetBlob(urlFor(path));
+  const metaUrl = urlFor(`${path}.parts.json`);
+  try {
+    const meta = JSON.parse(await (await assetBlob(metaUrl)).text());
+    if (Array.isArray(meta.parts) && meta.parts.length) {
+      const slash = path.lastIndexOf("/");
+      const directory = slash >= 0 ? path.slice(0, slash + 1) : "";
+      const parts = [];
+      for (const part of meta.parts) parts.push(await assetBlob(urlFor(`${directory}${part}`)));
+      return new Blob(parts, { type: meta.mime || "model/gltf-binary" });
+    }
+  } catch { /* fall back to the unsplit asset */ }
+  return assetBlob(urlFor(path));
+}
+
 const LINES = {
   start: [
     "Ready when you are. Let's take it one sentence at a time.",
@@ -81,6 +123,7 @@ class App {
     this.inlineReader = new InlineReader(this);
     this.floatingHead = null;
     this.headPromise = null;
+    this.repairingPack = false;
     this.progress = null;
     this.lastContext = null;
     this.lastPassages = null;
@@ -190,6 +233,7 @@ class App {
       try { await this.refreshVoiceState(); } catch (error) { console.warn("Teto Study Buddy: voice config unavailable.", error); }
       this.bindLessonClick();
       void this.mountFloatingHead();
+      if (!this.pack?.vrm) void this.repairBuiltInModel();
       this.readerRefresh?.();
     } catch (error) {
       console.error("Teto Study Buddy: could not load local data.", error);
@@ -540,9 +584,16 @@ class App {
     // so the stage treats them exactly like imported ones.
     for (const [kind, path] of Object.entries(character.assets || {})) {
       try {
-        const response = await fetch(this.pluginAssetUrl(path), { cache: "force-cache" });
-        if (!response.ok) throw new Error(`asset ${path}: ${response.status}`);
-        const blob = await response.blob();
+        let blob;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            blob = await assetBlobForPath((value) => this.pluginAssetUrl(value), path);
+            break;
+          } catch {
+            await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
+          }
+        }
+        if (!blob) throw new Error(`asset ${path}: unavailable`);
         const mime = blob.type || (path.endsWith(".png") ? "image/png" : path.endsWith(".webm") ? "video/webm" : "application/octet-stream");
         const record = {
           key: `builtin:${characterId}:${kind}`,
@@ -600,6 +651,30 @@ class App {
     void this.mountFloatingHead();
     this.readerRefresh?.();
     return this.pack;
+  }
+
+  /**
+   * The bundled 19 MB VRM can fail its first fetch while the plugin asset
+   * route is still warming up. Retry in the background and re-mount once it
+   * becomes available, instead of leaving the chibi on the static head crop.
+   */
+  async repairBuiltInModel() {
+    if (this.repairingPack || this.pack?.vrm) return;
+    this.repairingPack = true;
+    try {
+      for (const delay of [2500, 4000, 7000, 10_000]) {
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+        if (this.activationSignal?.aborted || this.pack?.vrm) return;
+        try {
+          await this.reloadPack();
+        } catch (error) {
+          console.warn("Teto Study Buddy: model retry failed.", error);
+        }
+        if (this.pack?.vrm) return;
+      }
+    } finally {
+      this.repairingPack = false;
+    }
   }
 
   async saveSettings() {
