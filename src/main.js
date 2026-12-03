@@ -849,7 +849,9 @@ class App {
 
       const persist = async () => {
         const voiceId = fishVoice.value.trim().toLowerCase();
-        if (voiceId && !/^[a-f0-9]{32}$/.test(voiceId)) {
+        // Validate the Fish field only when Fish is the active engine; an old
+        // invalid value must not block saving local/RVC settings.
+        if (this.settings.engine === "fish" && voiceId && !/^[a-f0-9]{32}$/.test(voiceId)) {
           say("Fish Audio voice IDs are 32 hex characters (the end of the voice's page URL).");
           return;
         }
