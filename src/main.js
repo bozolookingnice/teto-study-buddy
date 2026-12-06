@@ -551,6 +551,7 @@ class App {
       ["teto-back-words", "Teto: back three words", "alt+h", () => this.narrator?.seekWords(-3)],
       ["teto-forward-words", "Teto: forward three words", "alt+l", () => this.narrator?.seekWords(3)],
       ["teto-replay-sentence", "Teto: replay current sentence", "alt+r", () => this.narrator?.replay()],
+      ["teto-toggle-pause", "Teto: pause or resume", "alt+p", () => this.toggleNarration()],
     ];
     for (const [id, name, defaultBinding, run] of actions) {
       this.ctx.registerAction({
@@ -971,7 +972,7 @@ class App {
             <label><input type="checkbox" data-role="scroll"> Auto-scroll the highlighted sentence</label>
             <label><input type="checkbox" data-role="text"> Show the lesson text panel in the full reader</label>
           </div>
-          <p class="teto-field__hint">Shortcuts: Alt+K / Alt+J previous / next sentence, Alt+H / Alt+L back / forward three words, Alt+R replay. Customize them in Settings → Keyboard shortcuts.</p>
+          <p class="teto-field__hint">Shortcuts: Alt+P pause / resume, Alt+K / Alt+J previous / next sentence, Alt+H / Alt+L back / forward three words, Alt+R replay. Customize them in Settings → Keyboard shortcuts.</p>
         </section>
 
         <section class="teto-settings__section">
