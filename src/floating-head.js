@@ -25,6 +25,7 @@ export class FloatingHead {
     this.visible = true;
     this.drag = null;
     this.moved = false;
+    this.clickTimer = 0;
     this.bubbleTimer = 0;
     this.url = "";
     this.impl = null;
@@ -35,8 +36,9 @@ export class FloatingHead {
     if (this.disposed || this.root) return;
     const root = document.createElement("div");
     root.className = "teto-chibi";
-    root.setAttribute("role", "group");
-    root.setAttribute("aria-label", "Teto");
+    root.setAttribute("role", "button");
+    root.setAttribute("aria-label", "Teto — click to pause or continue, Shift+Enter for the full reader");
+    root.tabIndex = 0;
     root.title = "Teto — click to pause or continue · double-click for the full reader";
     root.innerHTML = `
       <div class="teto-chibi__bubble" hidden></div>
@@ -104,13 +106,33 @@ export class FloatingHead {
     const root = this.root;
     root.addEventListener("click", (event) => {
       if (this.moved) { this.moved = false; return; }
-      if (event.detail > 1) return;
+      if (event.detail > 1) {
+        window.clearTimeout(this.clickTimer);
+        this.clickTimer = 0;
+        event.stopPropagation();
+        return;
+      }
       event.stopPropagation();
-      this.app.toggleNarration();
+      // Wait long enough for a second click to become a double-click. Without
+      // this, opening the reader also paused/resumed the sentence underneath.
+      window.clearTimeout(this.clickTimer);
+      this.clickTimer = window.setTimeout(() => {
+        this.clickTimer = 0;
+        if (!this.moved) void this.app.toggleNarration();
+      }, 240);
     });
     root.addEventListener("dblclick", (event) => {
       event.stopPropagation();
+      window.clearTimeout(this.clickTimer);
+      this.clickTimer = 0;
       void this.app.openFullReader();
+    });
+    root.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey) void this.app.openFullReader();
+      else void this.app.toggleNarration();
     });
   }
 
@@ -228,6 +250,7 @@ export class FloatingHead {
   dispose() {
     this.disposed = true;
     if (this.bubbleTimer) window.clearTimeout(this.bubbleTimer);
+    if (this.clickTimer) window.clearTimeout(this.clickTimer);
     this.impl?.dispose?.();
     this.impl = null;
     if (this.url) URL.revokeObjectURL(this.url);

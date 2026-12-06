@@ -15,6 +15,7 @@ const SENTENCE_HIGHLIGHT = "teto-reading-sentence";
 const WORD_HIGHLIGHT = "teto-reading-word";
 
 const SOURCE_SELECTOR = ".lh-source-passage";
+const PROMPT_SELECTOR = ".mb-3.font-medium";
 const TRANSCRIPT_SELECTOR = ".lh-transcript-column";
 const BLOCK_SELECTOR = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
 
@@ -136,16 +137,17 @@ function scanBlock(element) {
 }
 
 function candidateBlocks() {
+  const prompts = [...document.querySelectorAll(PROMPT_SELECTOR)]
+    .filter((element) => visible(element) && element.textContent.trim());
   const passages = [...document.querySelectorAll(SOURCE_SELECTOR)]
     .filter((element) => visible(element) && element.textContent.trim());
-  // The host view can lag the rendered transcript (for example while a newer
-  // question card is still committing), so search every rendered passage and
-  // prefer the newest one instead of assuming the last DOM node is the lesson.
-  const roots = passages.length
-    ? passages.reverse()
-    : [...document.querySelectorAll(TRANSCRIPT_SELECTOR)].filter(visible).reverse();
+  // Question prompts live outside `.lh-source-passage`, and the host view can
+  // lag the rendered transcript. Search every visible prompt and passage,
+  // preferring the newest prompt first.
+  const transcript = [...document.querySelectorAll(TRANSCRIPT_SELECTOR)].filter(visible).reverse();
+  const roots = [...prompts.reverse(), ...passages.reverse(), ...transcript];
   const chosen = [];
-  for (const root of (roots.length ? roots : [document.body])) {
+  for (const root of roots) {
     const blocks = [...root.querySelectorAll(BLOCK_SELECTOR)]
       .filter((element) => visible(element) && element.textContent.trim());
     // Prefer leaf blocks: `li > p` would otherwise scan the same text twice.
@@ -218,6 +220,7 @@ function fuzzyLocation(sentence) {
   if (!blocks.length) return null;
 
   let primary = null;
+  let primaryRun = null;
   const max = Math.min(10, texts.length);
   outer:
   for (let size = max; size >= 3; size -= 1) {
@@ -227,49 +230,50 @@ function fuzzyLocation(sentence) {
       if (significant < 2) continue;
       if (needle.join("").length < 12) continue;
       for (const block of blocks) {
-        if (findTokenRun(block, needle)) { primary = block; break outer; }
+        const run = findTokenRun(block, needle);
+        if (run) {
+          primary = block;
+          primaryRun = run;
+          break outer;
+        }
       }
     }
   }
 
-  const scope = primary
-    ? blocks.filter((block) => block.element.closest(SOURCE_SELECTOR) === primary.element.closest(SOURCE_SELECTOR))
-    : blocks;
+  if (primary && primaryRun) {
+    // Highlight the single rendered block that carries the sentence. Expanding
+    // a fuzzy token run alone cuts the line in half ("The chain rule tells us
+    // how to differentiate"), while selecting several blocks highlights whole
+    // unrelated paragraphs. One block is the useful middle ground.
+    const range = wholeBlockRange(primary);
+    if (range) {
+      return {
+        block: primary,
+        exact: false,
+        range,
+        ranges: [range],
+        element: primary.element,
+      };
+    }
+  }
+
+  // No literal word run: keep exactly one best block, never a cloud of
+  // paragraphs. This is the display-equation / paraphrased-prose fallback.
   const wanted = significantWords(sentence);
   const wantedSet = new Set(wanted);
-  const scored = scope.map((block) => {
+  if (!wanted.length) return null;
+  const scored = blocks.map((block) => {
     const found = new Set(block.tokens.map((token) => token.text));
     let hits = 0;
     for (const word of wantedSet) if (found.has(word)) hits += 1;
-    const coverage = wanted.length ? hits / wanted.length : 0;
-    return { block, hits, coverage, score: coverage * 0.8 + Math.min(hits, 12) / 60 };
-  });
-  const minimumHits = Math.min(6, Math.max(3, Math.ceil(wanted.length * 0.16)));
-  let selected = scored
-    .filter((item) => item.coverage >= 0.34 && item.hits >= minimumHits)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
-  if (primary && !selected.some((item) => item.block === primary)) {
-    selected.push({ block: primary, hits: 0, coverage: 0, score: 0 });
-  }
-  if (!selected.length) selected = scored.sort((a, b) => b.score - a.score).slice(0, 1);
-  if (!selected.length) return null;
-  selected.sort((a, b) => documentOrder(a.block, b.block));
-
-  const ranges = [];
-  for (const item of selected) {
-    const range = wholeBlockRange(item.block);
-    if (range) ranges.push(range);
-  }
-  if (!ranges.length) return null;
-  const anchor = primary || selected[0].block;
-  return {
-    block: anchor,
-    exact: false,
-    range: ranges[0],
-    ranges,
-    element: anchor.element,
-  };
+    return { block, hits, coverage: hits / wanted.length };
+  }).filter((item) => item.coverage >= 0.34 && item.hits >= Math.min(6, Math.max(3, Math.ceil(wanted.length * 0.16))))
+    .sort((a, b) => b.coverage - a.coverage || b.hits - a.hits);
+  const best = scored[0];
+  if (!best) return null;
+  const range = wholeBlockRange(best.block);
+  if (!range) return null;
+  return { block: best.block, exact: false, range, ranges: [range], element: best.block.element };
 }
 
 function findText(sentence) {
@@ -287,10 +291,12 @@ function findText(sentence) {
 
 /** Rendered lesson blocks currently on screen, topmost first. */
 export function visibleLessonBlocks() {
+  const prompts = [...document.querySelectorAll(PROMPT_SELECTOR)]
+    .filter((element) => visible(element) && element.textContent.trim());
   const blocks = [...document.querySelectorAll(`${SOURCE_SELECTOR} ${BLOCK_SELECTOR}`)]
     .filter((element) => visible(element) && element.textContent.trim());
   const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(BLOCK_SELECTOR)));
-  return (leaves.length ? leaves : blocks)
+  return [...prompts, ...(leaves.length ? leaves : blocks)]
     .map((element) => ({ element, rect: element.getBoundingClientRect() }))
     .filter(({ rect }) => rect.bottom > 8 && rect.top < window.innerHeight * 0.82)
     .sort((a, b) => a.rect.top - b.rect.top)
@@ -302,25 +308,59 @@ export function topVisibleBlock(options) {
   return visibleLessonBlocks(options)[0] ?? null;
 }
 
+function longestTokenRun(left, right) {
+  if (!left.length || !right.length) return 0;
+  let best = 0;
+  let previous = new Array(right.length + 1).fill(0);
+  for (let i = 1; i <= left.length; i += 1) {
+    const current = new Array(right.length + 1).fill(0);
+    for (let j = 1; j <= right.length; j += 1) {
+      if (left[i - 1] === right[j - 1]) {
+        current[j] = previous[j - 1] + 1;
+        if (current[j] > best) best = current[j];
+      }
+    }
+    previous = current;
+  }
+  return best;
+}
+
 /** Best spoken sentence for a clicked/visible block, or -1 when unrelated. */
 export function sentenceIndexForBlock(sentences, element) {
   const block = element?.closest?.(BLOCK_SELECTOR) ?? element;
   if (!block || !Array.isArray(sentences) || !sentences.length) return -1;
   const target = scanBlock(block);
   if (!target.tokens.length) return -1;
-  const found = new Set(target.tokens.map((token) => token.text));
+  const blockTokens = target.tokens.map((token) => token.text);
+  let exact = -1;
   let best = -1;
   let bestScore = 0;
+
   sentences.forEach((sentence, index) => {
+    const sentenceCompact = compact(sentence);
+    // A paragraph commonly contains several sentences. Prefer the first one
+    // literally present in the block, so clicking a paragraph starts at its
+    // beginning instead of at whichever sentence shares the most common words.
+    if (sentenceCompact && target.chars.includes(sentenceCompact)) {
+      if (exact < 0) exact = index;
+      return;
+    }
+    const sentenceTokens = compactWords(sentence).map((word) => word.text);
+    if (!sentenceTokens.length) return;
+    const run = longestTokenRun(blockTokens, sentenceTokens);
+    const coverage = run / sentenceTokens.length;
+    const blockWords = new Set(blockTokens);
     const words = significantWords(sentence);
-    if (!words.length) return;
-    let hits = 0;
-    for (const word of words) if (found.has(word)) hits += 1;
-    const coverage = hits / words.length;
-    const score = coverage * 0.82 + Math.min(hits, 10) / 50;
-    if (score > bestScore) { bestScore = score; best = index; }
+    const hits = words.length ? words.filter((word) => blockWords.has(word)).length / words.length : 0;
+    const score = coverage * 0.85 + hits * 0.25;
+    if (score > bestScore) {
+      bestScore = score;
+      best = index;
+    }
   });
-  return bestScore >= 0.28 ? best : -1;
+
+  if (exact >= 0) return exact;
+  return bestScore >= 0.30 ? best : -1;
 }
 
 export class InlineReader {
@@ -342,10 +382,12 @@ export class InlineReader {
     this.sentence = sentence;
     if (!supported()) return false;
     const loc = findText(sentence);
-    // A fragment such as "is equivalent to …" belongs to a display equation
-    // whose spoken form has no literal prose. Keep the previous sentence
-    // highlighted instead of clearing it and leaving the learner with nothing.
-    if (!loc) return false;
+    // Never leave an older sentence highlighted under a sentence Teto is
+    // currently speaking; a stale highlight is worse than no highlight.
+    if (!loc) {
+      this.clear();
+      return false;
+    }
     this.stopWords();
     this.loc = loc;
     this.words = loc.words || [];

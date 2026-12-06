@@ -326,27 +326,36 @@ async function fishTts({ text, apiKey, model, voiceId, speed, signal }) {
   const delays = [600, 1800];
   for (let attempt = 0; ; attempt += 1) {
     abortIfNeeded(signal);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FISH_TIMEOUT_MS);
     let response;
     try {
-      response = await withFishSlot(() => fetch(new URL("/v1/tts", fishBase()), {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          "content-type": "application/json",
-          model,
-        },
-        body,
-        signal: controller.signal,
-      }).then(async (res) => ({ res, audio: res.ok ? Buffer.from(await res.arrayBuffer()) : null })));
+      // Start the 60 s clock only after a concurrency slot is available;
+      // otherwise queued prefetches can time out while waiting in line.
+      response = await withFishSlot(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), FISH_TIMEOUT_MS);
+        const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+        try {
+          const res = await fetch(new URL("/v1/tts", fishBase()), {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${apiKey}`,
+              "content-type": "application/json",
+              model,
+            },
+            body,
+            signal: combined,
+          });
+          const audio = res.ok ? Buffer.from(await res.arrayBuffer()) : null;
+          return { res, audio };
+        } finally {
+          clearTimeout(timer);
+        }
+      });
     } catch (error) {
-      clearTimeout(timer);
       if (error && error.name === "AbortError") throw new Error("Fish Audio timed out after 60 seconds.");
       if (attempt < delays.length) { await new Promise((r) => setTimeout(r, delays[attempt])); continue; }
       throw new Error(`Fish Audio is unreachable: ${error instanceof Error ? error.message : "network error"}`);
     }
-    clearTimeout(timer);
     const { res, audio } = response;
     if (res.ok) {
       if (!audio.length) throw new Error("Fish Audio returned empty audio.");
@@ -425,6 +434,7 @@ exports.activate = async function activate(ctx) {
   // IndexedDB: LearnHarness serves each launch from a new random port, so the
   // renderer origin (and therefore IndexedDB/localStorage) changes on restart.
   const progressFile = path.join(dataDir, "progress.json");
+  let progressWrite = Promise.resolve();
   const progressNumber = (value, max) => {
     const number = Number(value);
     return Number.isFinite(number) ? Math.max(0, Math.min(max, Math.floor(number))) : 0;
@@ -448,13 +458,16 @@ exports.activate = async function activate(ctx) {
     };
     const body = JSON.stringify(state) + "\n";
     if (Buffer.byteLength(body) > 4_096) throw new Error("Progress payload is too large.");
-    await atomicWrite(progressFile, Buffer.from(body, "utf8"));
+    const write = progressWrite.then(() => atomicWrite(progressFile, Buffer.from(body, "utf8")));
+    progressWrite = write.catch(() => {});
+    await write;
     return { ok: true };
   });
 
   // Reader settings also live here: IndexedDB is per-origin and the origin
   // changes on every launch (see progress above), which reset the engine.
   const settingsFile = path.join(dataDir, "settings.json");
+  let settingsWrite = Promise.resolve();
   ctx.handle("settings.get", async () => {
     const value = await readJson(settingsFile, null);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -470,7 +483,9 @@ exports.activate = async function activate(ctx) {
     }
     const body = JSON.stringify(clean, null, 2) + "\n";
     if (Buffer.byteLength(body) > 16_384) throw new Error("Settings payload is too large.");
-    await atomicWrite(settingsFile, Buffer.from(body, "utf8"));
+    const write = settingsWrite.then(() => atomicWrite(settingsFile, Buffer.from(body, "utf8")));
+    settingsWrite = write.catch(() => {});
+    await write;
     return { ok: true };
   });
 
@@ -675,14 +690,23 @@ exports.activate = async function activate(ctx) {
     if (!text) throw new Error("Text is required.");
     const id = characterId(input.characterId);
     const engine = ["clone", "rvc", "fish"].includes(input.engine) ? input.engine : "edge";
+    const strict = input.strict === true;
     const fishModelId = engine === "fish" ? fishModel(input.fishModel) : null;
-    const fishVoice = engine === "fish" ? fishVoiceId(input.fishVoiceId) : null;
+    let fishVoice = null;
+    let fishVoiceError = null;
+    if (engine === "fish") {
+      try {
+        fishVoice = fishVoiceId(input.fishVoiceId);
+      } catch (error) {
+        fishVoiceError = error;
+        if (strict) throw error;
+      }
+    }
     const rvcUrl = String(input.rvcUrl || "http://127.0.0.1:5052");
     const edgeVoice = EDGE_VOICES.has(String(input.edgeVoice)) ? String(input.edgeVoice) : "en-US-AvaNeural";
     const rate = Number.isFinite(input.rate) ? Math.max(-50, Math.min(50, Math.round(input.rate))) : 0;
     const pitch = Number.isFinite(input.pitch) ? Math.max(-50, Math.min(50, Math.round(input.pitch))) : 0;
     const speed = Number.isFinite(input.speed) ? Math.max(0.5, Math.min(2, Number(input.speed))) : 1;
-    const strict = input.strict === true;
 
     let cloneConfig = null;
     if (engine === "clone") {
@@ -702,7 +726,7 @@ exports.activate = async function activate(ctx) {
       text,
       ref: cloneConfig ? `${cloneConfig.refAudioPath}:${cloneConfig.promptText}:${cloneConfig.promptLang}:${(() => { try { return fs.statSync(cloneConfig.refAudioPath).mtimeMs; } catch { return 0; } })()}` : null,
       rvc: engine === "rvc" ? rvcUrl : null,
-      fish: engine === "fish" ? `${fishModelId}:${fishVoice}` : null,
+      fish: engine === "fish" ? `${fishModelId}:${fishVoice ?? "invalid"}` : null,
     })).digest("hex");
     const cachedFile = path.join(cacheDir, `${cacheKey}.audio`);
     const metaFile = path.join(cacheDir, `${cacheKey}.json`);
@@ -735,6 +759,7 @@ exports.activate = async function activate(ctx) {
       }
     } else if (engine === "fish") {
       try {
+        if (fishVoiceError) throw fishVoiceError;
         const { key } = await readFishKey();
         result = await fishTts({ text, apiKey: key, model: fishModelId, voiceId: fishVoice, speed, signal: ctx.signal });
       } catch (error) {

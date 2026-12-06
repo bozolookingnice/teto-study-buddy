@@ -18,6 +18,7 @@ export class Narrator {
     this.token = 0;
     this.buffers = new Map();
     this.prefetching = new Set();
+    this.inflight = new Map();
     this.pausedOffset = 0;
     this.levelFrame = 0;
     this.lastFallback = "";
@@ -50,20 +51,27 @@ export class Narrator {
     const key = ttsCacheKey(settings, voiceState, sentence);
     const cached = this.buffers.get(key);
     if (cached) return cached;
+    const pending = this.inflight.get(key);
+    if (pending) return pending;
 
-    const result = await this.ctx.call("tts", ttsRequest(settings, voiceState, sentence, { strict }));
-    if (!result || typeof result.audioBase64 !== "string") throw new Error("The voice service returned no audio.");
-    const buffer = await this.engine.decodeBase64(result.audioBase64);
-    this.buffers.set(key, buffer);
-    if (this.buffers.size > 24) {
-      const first = this.buffers.keys().next().value;
-      this.buffers.delete(first);
-    }
-    if (result.fallbackReason && result.fallbackReason !== this.lastFallback) {
-      this.lastFallback = result.fallbackReason;
-      this.emit({ type: "notice", level: "warning", message: `Teto's voice is unavailable: ${result.fallbackReason}. Using English TTS.` });
-    }
-    return buffer;
+    const request = (async () => {
+      const result = await this.ctx.call("tts", ttsRequest(settings, voiceState, sentence, { strict }));
+      if (!result || typeof result.audioBase64 !== "string") throw new Error("The voice service returned no audio.");
+      const buffer = await this.engine.decodeBase64(result.audioBase64);
+      // A fallback (Edge after a Fish/RVC failure) must not poison the primary
+      // cache key; the next attempt should retry the requested voice.
+      if (!result.fallbackReason) {
+        this.buffers.set(key, buffer);
+        if (this.buffers.size > 24) this.buffers.delete(this.buffers.keys().next().value);
+      }
+      if (result.fallbackReason && result.fallbackReason !== this.lastFallback) {
+        this.lastFallback = result.fallbackReason;
+        this.emit({ type: "notice", level: "warning", message: `Teto's voice is unavailable: ${result.fallbackReason}. Using English TTS.` });
+      }
+      return buffer;
+    })();
+    this.inflight.set(key, request);
+    try { return await request; } finally { this.inflight.delete(key); }
   }
 
   prefetch(index) {
@@ -163,6 +171,39 @@ export class Narrator {
     if (this.index > 0) void this.play(this.index - 1, 0);
   }
 
+  /** Seek approximately N spoken words inside the current sentence. */
+  seekWords(delta) {
+    if (!this.sentences.length || !Number.isFinite(delta) || delta === 0) return;
+    if (this.state === "idle" || this.state === "done") {
+      void this.start(Math.max(0, this.index));
+      return;
+    }
+    if (this.state !== "playing" && this.state !== "paused") return;
+    const sentence = this.sentences[this.index] || "";
+    const count = Math.max(1, sentence.trim().split(/\s+/u).filter(Boolean).length);
+    const duration = Number(this.engine.duration) || 0;
+    if (!duration) return;
+    const current = this.state === "paused" ? this.pausedOffset : this.engine.currentOffset();
+    let offset = current + (delta * duration) / count;
+    if (offset < 0 && this.index > 0) {
+      void this.play(this.index - 1, 0);
+      return;
+    }
+    if (offset >= duration - 0.02 && this.index + 1 < this.sentences.length) {
+      void this.play(this.index + 1, 0);
+      return;
+    }
+    offset = Math.max(0, Math.min(duration - 0.02, offset));
+    void this.play(this.index, offset);
+  }
+
+  replay() {
+    if (this.sentences.length) {
+      this.pausedOffset = 0;
+      void this.play(this.index, 0);
+    }
+  }
+
   jump(index) {
     if (index >= 0 && index < this.sentences.length) void this.play(index, 0);
   }
@@ -216,6 +257,7 @@ export class Narrator {
   clearCache() {
     this.buffers.clear();
     this.prefetching.clear();
+    this.inflight.clear();
   }
 
   dispose() {

@@ -55,17 +55,15 @@ function assetBlob(url, timeout = 30_000) {
 /** Built-in VRMs are split into <2 MB parts by build.mjs. */
 async function assetBlobForPath(urlFor, path) {
   if (!/\.vrm$/i.test(path)) return assetBlob(urlFor(path));
-  const metaUrl = urlFor(`${path}.parts.json`);
-  try {
-    const meta = JSON.parse(await (await assetBlob(metaUrl)).text());
-    if (Array.isArray(meta.parts) && meta.parts.length) {
-      const slash = path.lastIndexOf("/");
-      const directory = slash >= 0 ? path.slice(0, slash + 1) : "";
-      const parts = [];
-      for (const part of meta.parts) parts.push(await assetBlob(urlFor(`${directory}${part}`)));
-      return new Blob(parts, { type: meta.mime || "model/gltf-binary" });
-    }
-  } catch { /* fall back to the unsplit asset */ }
+  let meta = null;
+  try { meta = JSON.parse(await (await assetBlob(urlFor(`${path}.parts.json`))).text()); } catch { /* unsplit asset */ }
+  if (meta && Array.isArray(meta.parts) && meta.parts.length) {
+    const slash = path.lastIndexOf("/");
+    const directory = slash >= 0 ? path.slice(0, slash + 1) : "";
+    const parts = [];
+    for (const part of meta.parts) parts.push(await assetBlob(urlFor(`${directory}${part}`)));
+    return new Blob(parts, { type: meta.mime || "model/gltf-binary" });
+  }
   return assetBlob(urlFor(path));
 }
 
@@ -127,12 +125,17 @@ class App {
     this.progress = null;
     this.lastContext = null;
     this.lastPassages = null;
+    this.sourcePassages = null;
+    this.readingPassages = null;
+    this.promptOffset = 0;
     this.lastSignature = "";
     this.runComplete = false;
     this.lessonClick = null;
     this.unlockAudio = null;
     this.autoReadTimer = null;
     this.autoReadSignature = "";
+    this.lastQuestionPrompt = "";
+    this.lastAutoReadAt = 0;
     this.pendingAutoRead = "";
     this.questionObserver = null;
     this.questionTimer = null;
@@ -196,41 +199,49 @@ class App {
     this.registerSettings();
     this.ready = this.hydrate();
 
-    this.ctx.cleanup(async () => {
-      if (this.disposed) return;
-      this.disposed = true;
-      this.surfaceHandle?.dispose?.();
-      this.floatingHead?.dispose();
-      this.floatingHead = null;
-      if (this.lessonClick) document.removeEventListener("pointerup", this.lessonClick, true);
-      this.lessonClick = null;
-      if (this.unlockAudio) document.removeEventListener("pointerdown", this.unlockAudio, true);
-      this.unlockAudio = null;
-      if (this.autoReadTimer) window.clearTimeout(this.autoReadTimer);
-      this.autoReadTimer = null;
-      if (this.questionTimer) window.clearTimeout(this.questionTimer);
-      this.questionTimer = null;
-      this.questionObserver?.disconnect();
-      this.questionObserver = null;
-      this.unsubscribeEvents?.();
-      this.unsubscribeEvents = null;
-      this.narrator?.dispose();
-      await this.audio?.dispose();
-    });
+    this.ctx.cleanup(() => this.dispose());
+  }
+
+  async dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.surfaceHandle?.dispose?.();
+    this.surfaceHandle = null;
+    this.floatingHead?.dispose();
+    this.floatingHead = null;
+    if (this.lessonClick) document.removeEventListener("pointerup", this.lessonClick, true);
+    this.lessonClick = null;
+    if (this.unlockAudio) document.removeEventListener("pointerdown", this.unlockAudio, true);
+    this.unlockAudio = null;
+    if (this.autoReadTimer) window.clearTimeout(this.autoReadTimer);
+    this.autoReadTimer = null;
+    if (this.questionTimer) window.clearTimeout(this.questionTimer);
+    this.questionTimer = null;
+    this.questionObserver?.disconnect();
+    this.questionObserver = null;
+    this.unsubscribeEvents?.();
+    this.unsubscribeEvents = null;
+    this.inlineReader?.clear();
+    this.narrator?.dispose();
+    await this.audio?.dispose();
   }
 
   async hydrate() {
     try {
+      if (this.activationSignal.aborted || this.disposed) return;
       this.catalog = await loadCatalog(this.ctx);
+      if (this.activationSignal.aborted || this.disposed) return;
       this.settings = await loadSettings(this.ctx);
       this.character = findCharacter(this.catalog, this.settings.characterId);
       if (this.settings.characterId !== this.character.id) {
         this.settings.characterId = this.character.id;
         void this.saveSettings();
       }
+      if (this.activationSignal.aborted || this.disposed) return;
       this.pack = await this.loadPack(this.character.id);
       this.progress = await Progress.load(this.ctx);
       try { await this.refreshVoiceState(); } catch (error) { console.warn("Teto Study Buddy: voice config unavailable.", error); }
+      if (this.activationSignal.aborted || this.disposed) return;
       this.bindLessonClick();
       void this.mountFloatingHead();
       if (!this.pack?.vrm) void this.repairBuiltInModel();
@@ -243,12 +254,17 @@ class App {
   /* ---------------------------------------------------------------- chibi */
 
   async mountFloatingHead() {
+    if (this.disposed || this.activationSignal.aborted) return null;
     if (this.floatingHead) return this.floatingHead;
     if (this.headPromise) return this.headPromise;
     this.headPromise = (async () => {
       const head = new FloatingHead(this);
       this.floatingHead = head;
       try { await head.mount(); } catch (error) { console.warn("Teto chibi failed to mount.", error); }
+      if (this.disposed || this.activationSignal.aborted) {
+        head.dispose();
+        return null;
+      }
       return head;
     })();
     return this.headPromise;
@@ -318,17 +334,33 @@ class App {
     return onScreen[onScreen.length - 1]?.innerText.trim() ?? "";
   }
 
+  questionPromptForReading() {
+    const assistants = [...document.querySelectorAll('.lh-transcript-column [class*="is-assistant"]')];
+    const wrapper = assistants[assistants.length - 1];
+    const inWrapper = wrapper
+      ? [...wrapper.querySelectorAll(".mb-3.font-medium")].filter((element) => element.innerText.trim())
+      : [];
+    if (inWrapper.length) return inWrapper[inWrapper.length - 1].innerText.trim();
+    const modal = [...document.querySelectorAll('.mb-3.font-medium')].find((element) =>
+      element.closest('[role="dialog"], [aria-modal="true"]') && element.getClientRects().length);
+    return modal?.innerText.trim() ?? this.currentQuestionPrompt();
+  }
+
   onQuestionMutation() {
     if (this.settings.autoRead === false || !this.audio?.running) return;
+    // Teto's own XP/speaking DOM updates also mutate `body`; don't let those
+    // turn into a replay while she is speaking or just after she finishes.
+    if (["playing", "loading", "paused", "clip"].includes(this.narrator?.state)) return;
+    if (this.autoReadTimer) return;
+    if (Date.now() - this.lastAutoReadAt < 1500) return;
     if (this.questionTimer) window.clearTimeout(this.questionTimer);
     this.questionTimer = window.setTimeout(() => {
       this.questionTimer = null;
       const prompt = this.currentQuestionPrompt();
-      if (!prompt) return;
+      if (!prompt || prompt === this.lastQuestionPrompt) return;
       const chatId = this.currentChatId();
       if (!chatId) return;
-      const signature = `${chatId}|q|${prompt.length}|${prompt.slice(0, 140)}|${prompt.slice(-140)}`;
-      if (signature === this.autoReadSignature) return;
+      this.lastQuestionPrompt = prompt;
       this.scheduleAutoRead(chatId, 0);
     }, 600);
   }
@@ -353,11 +385,13 @@ class App {
       return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
     });
     const inWrapper = wrapper ? allPrompts.filter((element) => wrapper.contains(element)) : [];
-    const chosen = onScreen.length ? onScreen.slice(-3) : inWrapper.slice(-3);
+    const chosen = onScreen.length ? onScreen.slice(-1) : inWrapper.slice(-1);
     const prompts = chosen.map((element) => element.innerText.trim());
     const modal = chosen.some((element) => element.closest('[role="dialog"], [aria-modal="true"]'));
     if (prompts.length) {
-      return modal ? prompts.join("\n\n") : [passage, ...prompts].filter(Boolean).join("\n\n");
+      // The question is the task. Read it before the surrounding explanation,
+      // otherwise auto-read starts mid-lesson and never reaches the question.
+      return modal ? prompts.join("\n\n") : [...prompts, passage].filter(Boolean).join("\n\n");
     }
     if (passage) return passage;
 
@@ -378,18 +412,46 @@ class App {
     if (current && chatId && current !== chatId) return;
     const text = this.latestPromptText();
     if (!text || text.length < 20) return;
+    this.lastQuestionPrompt = this.currentQuestionPrompt();
+    this.lastAutoReadAt = Date.now();
     const sessionId = chatId || current || "session";
     const signature = `${sessionId}|${text.length}|${text.slice(0, 140)}|${text.slice(-140)}`;
     if (signature === this.autoReadSignature) return;
     this.autoReadSignature = signature;
     const view = { transcript: [{ id: `auto-${Date.now()}`, role: "assistant", parts: [{ type: "text", text }] }] };
-    const context = { surface: "session", sessionId, kind: "teaching", surfaceTarget: null, view };
+    const context = { surface: "session", sessionId, kind: "teaching", surfaceTarget: null, view, autoRead: true };
     this.mode = "latest";
     try { await this.startInline(context, 0); }
     catch (error) { console.warn("Teto auto-read failed.", error); }
   }
 
+  renderedPassages() {
+    const selector = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
+    const blocks = [...document.querySelectorAll(`.lh-source-passage ${selector}`)]
+      .filter((element) => element.isConnected && element.getClientRects().length && element.innerText.trim())
+      .filter((element) => !element.closest("pre, code"));
+    const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(selector)));
+    const sentences = [];
+    const indexByBlock = new Map();
+    for (const block of (leaves.length ? leaves : blocks)) {
+      const spoken = markdownToSpeech(block.innerText.trim());
+      const parts = splitSentences(spoken);
+      if (!parts.length) continue;
+      indexByBlock.set(block, sentences.length);
+      sentences.push(...parts);
+    }
+    // A click may land on a non-leaf wrapper; give wrappers the same index as
+    // their first leaf so the lookup cannot miss.
+    for (const block of blocks) {
+      if (indexByBlock.has(block)) continue;
+      const leaf = [...block.querySelectorAll(selector)].find((child) => indexByBlock.has(child));
+      if (leaf) indexByBlock.set(block, indexByBlock.get(leaf));
+    }
+    return { title: "Rendered lesson", messages: [], sentences, indexByBlock };
+  }
+
   bindLessonClick() {
+    if (this.disposed || this.activationSignal.aborted) return;
     if (this.lessonClick) return;
     this.lessonClick = (event) => {
       if (this.settings.inlineReader === false) return;
@@ -397,19 +459,54 @@ class App {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
       if (target.closest("button, a, input, select, textarea, [contenteditable='true'], .teto-chibi, .teto-reader, .teto-dialog")) return;
-      const passage = target.closest(".lh-source-passage");
+      const passage = target.closest(".lh-source-passage, .mb-3.font-medium");
       if (!passage) return;
       if ((window.getSelection()?.toString() ?? "").trim()) return;
       const block = target.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, figcaption") ?? passage;
-      if (!this.lastPassages?.sentences?.length) {
+      const promptBlock = Boolean(target.closest(".mb-3.font-medium"));
+      if (!promptBlock && !this.lastPassages?.sentences?.length) {
         void this.autoReadLatest(this.currentChatId());
         return;
       }
-      const index = sentenceIndexForBlock(this.lastPassages.sentences, block);
-      if (index < 0) return;
       this.runComplete = false;
-      if (this.narrator.sentences.length) this.narrator.jump(index);
-      else if (this.lastContext) void this.startInline(this.lastContext, index);
+      if (promptBlock) {
+        const index = sentenceIndexForBlock(this.readingPassages?.sentences ?? [], block);
+        if (index >= 0 && this.narrator.sentences.length) {
+          this.narrator.jump(index);
+        } else {
+          const sentences = splitSentences(markdownToSpeech(passage.innerText.trim()));
+          if (sentences.length) {
+            this.lastQuestionPrompt = passage.innerText.trim();
+            this.promptOffset = 0;
+            this.narrator.setSentences(sentences, { title: "Question" });
+            this.narrator.jump(0);
+          }
+        }
+        return;
+      }
+      // The host view only exposes assistant text parts; figures, tool cards
+      // and other rendered lesson paragraphs are not in it. Build the order
+      // from the rendered source passages so any visible line is clickable.
+      const rendered = this.renderedPassages();
+      const renderedSelector = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
+      const allIndex = rendered.indexByBlock.get(block)
+        ?? rendered.indexByBlock.get(block.closest(renderedSelector));
+      if (allIndex !== undefined) {
+        this.sourcePassages = rendered;
+        this.readingPassages = rendered;
+        this.lastPassages = rendered;
+        this.promptOffset = 0;
+        this.mode = "all";
+        this.narrator.setSentences(rendered.sentences, { title: rendered.title });
+        this.narrator.jump(allIndex);
+        this.refreshReader();
+        return;
+      }
+      const sourceSentences = this.sourcePassages?.sentences?.length
+        ? this.sourcePassages.sentences
+        : this.lastPassages.sentences;
+      const localIndex = sentenceIndexForBlock(sourceSentences, block);
+      if (localIndex >= 0 && this.narrator.sentences.length) this.narrator.jump(localIndex + this.promptOffset);
     };
     document.addEventListener("pointerup", this.lessonClick, true);
   }
@@ -447,7 +544,26 @@ class App {
 
   /* ---------------------------------------------------------------- actions */
 
+  registerNavigationActions() {
+    const actions = [
+      ["teto-previous-sentence", "Teto: previous sentence", "alt+k", () => this.narrator?.previous()],
+      ["teto-next-sentence", "Teto: next sentence", "alt+j", () => this.narrator?.next()],
+      ["teto-back-words", "Teto: back three words", "alt+h", () => this.narrator?.seekWords(-3)],
+      ["teto-forward-words", "Teto: forward three words", "alt+l", () => this.narrator?.seekWords(3)],
+      ["teto-replay-sentence", "Teto: replay current sentence", "alt+r", () => this.narrator?.replay()],
+    ];
+    for (const [id, name, defaultBinding, run] of actions) {
+      this.ctx.registerAction({
+        id,
+        name,
+        shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding },
+        run: () => { run(); },
+      });
+    }
+  }
+
   registerActions() {
+    this.registerNavigationActions();
     this.ctx.registerAction({
       id: "read-with-teto",
       name: "Read with Teto",
@@ -468,26 +584,39 @@ class App {
 
   async startInline(context, startIndex = null) {
     await this.ready;
+    if (this.disposed || this.activationSignal.aborted) return;
     this.lastContext = context;
-    let passages = selectPassages(context.view, this.mode);
-    if (this.mode === "latest") {
-      // The host view contains prose parts only. Question prompts live in
-      // rendered question/recall cards, so use the visible prompt text when it
-      // is available for both manual and automatic reading.
-      const visible = this.latestPromptText();
-      if (visible && visible.length >= 40) {
-        const sentences = splitSentences(markdownToSpeech(visible));
-        if (sentences.length) passages = { ...passages, title: "Latest prompt", sentences };
-      }
-    }
-    this.lastPassages = passages;
+    const source = selectPassages(context.view, this.mode);
+    // Keep source prose and the actual reading order separate. Clicking a
+    // paragraph must map to the prose sentence, even when a question prompt is
+    // prepended or the automatic view contains both prompt and passage.
+    const promptText = context.autoRead ? "" : this.questionPromptForReading();
+    if (!context.autoRead) this.lastQuestionPrompt = promptText;
+    const promptSentences = promptText && promptText.length >= 8
+      ? splitSentences(markdownToSpeech(promptText))
+      : [];
+    const sentences = [...promptSentences, ...source.sentences];
+    const passages = {
+      ...source,
+      sentences,
+      title: promptSentences.length ? "Question first" : source.title,
+    };
+    this.sourcePassages = source;
+    this.readingPassages = passages;
+    this.lastPassages = source;
+    this.promptOffset = promptSentences.length;
+    const top = visibleLessonBlocks()[0];
+    const topIsPrompt = Boolean(top && (top.matches(".mb-3.font-medium") || top.closest(".mb-3.font-medium")));
+    const preferred = promptSentences.length && topIsPrompt
+      ? 0
+      : this.promptOffset + this.preferredStartIndex(source.sentences);
     const start = Number.isInteger(startIndex) && startIndex >= 0
-      ? Math.min(startIndex, Math.max(0, passages.sentences.length - 1))
-      : this.preferredStartIndex(passages.sentences);
+      ? Math.min(startIndex, Math.max(0, sentences.length - 1))
+      : Math.min(preferred, Math.max(0, sentences.length - 1));
     this.runComplete = false;
     this.inlineReader.clear();
     void this.audio.ensure().catch(() => {});
-    this.narrator.setSentences(passages.sentences, { title: passages.title });
+    this.narrator.setSentences(sentences, { title: passages.title });
     const ok = this.inlineReader.attach();
     if (this.inlineListener) this.clearNarratorListener(this.inlineListener);
     const listener = (event) => {
@@ -513,7 +642,10 @@ class App {
     if (!this.lastContext || !this.lastPassages) return;
     if (this.inlineListener) this.clearNarratorListener(this.inlineListener);
     this.floatingHead?.setSuppressed(true);
-    this.openReaderSurface(this.lastContext, this.lastPassages, { autoStart: false });
+    const passages = this.readingPassages
+      ? { ...this.readingPassages, sentences: [...this.narrator.sentences], title: this.narrator.title || this.readingPassages.title }
+      : this.lastPassages;
+    this.openReaderSurface(this.lastContext, passages, { autoStart: false });
   }
 
   async runReader(context) {
@@ -528,6 +660,10 @@ class App {
     }
     this.lastView = context.view;
     const passages = selectPassages(context.view, this.mode);
+    this.lastPassages = passages;
+    this.sourcePassages = passages;
+    this.readingPassages = passages;
+    this.promptOffset = 0;
     const signature = `${context.sessionId}|${this.mode}|${passages.sentences.join("\u0000")}`;
     const changed = signature !== this.lastSignature;
     const wasPlaying = this.narrator.state === "playing" || this.narrator.state === "paused";
@@ -665,6 +801,7 @@ class App {
       for (const delay of [2500, 4000, 7000, 10_000]) {
         await new Promise((resolve) => window.setTimeout(resolve, delay));
         if (this.activationSignal?.aborted || this.pack?.vrm) return;
+        if (this.disposed || this.activationSignal.aborted) return;
         try {
           await this.reloadPack();
         } catch (error) {
@@ -822,7 +959,7 @@ class App {
           <div class="teto-settings__actions">
             <button type="button" class="teto-btn" data-act="voice"></button>
             <button type="button" class="teto-btn teto-btn--ghost" data-act="preview">Preview voice</button>
-            <span class="teto-status" data-role="status"></span>
+            <span class="teto-status" data-role="status" role="status" aria-live="polite"></span>
           </div>
         </section>
 
@@ -834,6 +971,7 @@ class App {
             <label><input type="checkbox" data-role="scroll"> Auto-scroll the highlighted sentence</label>
             <label><input type="checkbox" data-role="text"> Show the lesson text panel in the full reader</label>
           </div>
+          <p class="teto-field__hint">Shortcuts: Alt+K / Alt+J previous / next sentence, Alt+H / Alt+L back / forward three words, Alt+R replay. Customize them in Settings → Keyboard shortcuts.</p>
         </section>
 
         <section class="teto-settings__section">
@@ -924,16 +1062,20 @@ class App {
 
       const persist = async () => {
         const voiceId = fishVoice.value.trim().toLowerCase();
-        // Validate the Fish field only when Fish is the active engine; an old
-        // invalid value must not block saving local/RVC settings.
-        if (this.settings.engine === "fish" && voiceId && !/^[a-f0-9]{32}$/.test(voiceId)) {
-          say("Fish Audio voice IDs are 32 hex characters (the end of the voice's page URL).");
-          return;
+        const validVoice = !voiceId || /^[a-f0-9]{32}$/.test(voiceId);
+        if (!validVoice) {
+          if (this.settings.engine === "fish") {
+            say("Fish Audio voice IDs are 32 hex characters (the end of the voice's page URL).");
+            return;
+          }
+          // Never persist a malformed hidden Fish value while using local RVC.
+          fishVoice.value = this.settings.fishVoiceId || FISH_DEFAULT_VOICE;
         }
+        const savedVoiceId = validVoice ? (voiceId || FISH_DEFAULT_VOICE) : (this.settings.fishVoiceId || FISH_DEFAULT_VOICE);
         this.settings.characterId = charSelect.value;
         this.settings.speed = Number(speed.value) || 1;
         this.settings.fishModel = fishModel.value;
-        this.settings.fishVoiceId = voiceId || FISH_DEFAULT_VOICE;
+        this.settings.fishVoiceId = savedVoiceId;
         this.settings.edgeVoice = edge.value;
         this.settings.rvcUrl = rvcUrl.value.trim();
         this.settings.cloneUrl = cloneUrl.value.trim();
@@ -998,17 +1140,5 @@ export function activate(ctx) {
   const app = new App(ctx);
   try { app.start(); }
   catch (error) { console.error("Teto Study Buddy failed to activate.", error); }
-  return () => {
-    if (app.disposed) return;
-    app.disposed = true;
-    app.surfaceHandle?.dispose?.();
-    app.floatingHead?.dispose();
-    app.floatingHead = null;
-    if (app.lessonClick) document.removeEventListener("pointerup", app.lessonClick, true);
-    app.lessonClick = null;
-    if (app.unlockAudio) document.removeEventListener("pointerdown", app.unlockAudio, true);
-    app.unlockAudio = null;
-    app.narrator?.dispose();
-    void app.audio?.dispose();
-  };
+  return () => { void app.dispose(); };
 }

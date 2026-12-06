@@ -90,6 +90,8 @@ export function ttsRequest(settings, voiceState, text, { strict = false, engine 
 export function ttsCacheKey(settings, voiceState, text) {
   return [
     settings.characterId, Number(settings.speed) || 1, engineMode(settings, voiceState), settings.edgeVoice,
-    settings.rvcUrl, settings.fishModel, settings.fishVoiceId, voiceState?.hasRef ? "ref" : "noref", text,
+    settings.rvcUrl, settings.cloneUrl, settings.fishModel, settings.fishVoiceId,
+    voiceState?.hasRef ? "ref" : "noref", voiceState?.promptText, voiceState?.promptLang,
+    voiceState?.refName, voiceState?.refBytes, text,
   ].join("|");
 }

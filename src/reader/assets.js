@@ -182,18 +182,32 @@ export async function loadSettings(ctx) {
   if (!stored || typeof stored !== "object" || !Object.keys(stored).length) {
     const legacy = await getMeta("settings", null);
     stored = legacy && typeof legacy === "object" ? legacy : {};
-    if (Object.keys(stored).length && ctx?.call) void ctx.call("settings.set", { ...DEFAULT_SETTINGS, ...stored }).catch(() => {});
+    if (Object.keys(stored).length && ctx?.call) {
+      try { await ctx.call("settings.set", { ...DEFAULT_SETTINGS, ...stored }); } catch { /* keep legacy fallback */ }
+    }
   }
   return { ...DEFAULT_SETTINGS, ...stored };
 }
 
+let settingsSaveQueue = Promise.resolve();
+
 export async function saveSettings(settings, ctx) {
-  const value = { ...DEFAULT_SETTINGS, ...settings };
-  if (ctx?.call) {
-    try { await ctx.call("settings.set", value); } catch (error) { console.warn("Teto: could not save settings to the plugin data folder.", error); }
+  // Mutate the object the UI already holds. Replacing it with a new object
+  // left the reader and settings page reading stale values.
+  const value = settings && typeof settings === "object" ? settings : {};
+  for (const [key, fallback] of Object.entries(DEFAULT_SETTINGS)) {
+    if (value[key] === undefined) value[key] = fallback;
   }
-  await setMeta("settings", value);
-  return value;
+  const save = settingsSaveQueue.then(async () => {
+    if (ctx?.call) {
+      try { await ctx.call("settings.set", value); }
+      catch (error) { console.warn("Teto: could not save settings to the plugin data folder.", error); }
+    }
+    await setMeta("settings", value);
+    return value;
+  });
+  settingsSaveQueue = save.catch(() => {});
+  return save;
 }
 
 export function objectUrl(blob) {

@@ -75,7 +75,7 @@ export function mountReader(app, container, signal, { view, passages, autoStart 
       </div>
       <div class="teto-reader__transport-center">
         <span class="teto-reader__progress" data-role="progress">0 / 0</span>
-        <span class="teto-reader__status" data-role="status">Ready</span>
+        <span class="teto-reader__status" data-role="status" role="status" aria-live="polite">Ready</span>
       </div>
       <div class="teto-reader__transport-right">
         <label class="teto-reader__speed">
@@ -84,7 +84,7 @@ export function mountReader(app, container, signal, { view, passages, autoStart 
         </label>
       </div>
     </div>
-    <div class="teto-reader__toast" data-role="toast" hidden></div>`;
+    <div class="teto-reader__toast" data-role="toast" role="status" aria-live="polite" hidden></div>`;
 
   container.append(root);
 
@@ -257,6 +257,11 @@ export function mountReader(app, container, signal, { view, passages, autoStart 
     const next = app.mode === "all" ? "latest" : "all";
     const nextPassages = app.setMode(next, view);
     mode = next;
+    app.mode = next;
+    app.lastPassages = nextPassages;
+    app.sourcePassages = nextPassages;
+    app.readingPassages = nextPassages;
+    app.promptOffset = 0;
     sentences = nextPassages.sentences;
     narrator.setSentences(sentences, { title: nextPassages.title });
     sourceEl.textContent = nextPassages.title;

@@ -187,6 +187,7 @@ export function createStage3D(canvas, { modelUrl, onError, onReady } = {}) {
         }
       });
       renderer.dispose();
+      renderer.forceContextLoss?.();
     },
   };
 }
@@ -351,6 +352,7 @@ export function createMmdStage(canvas, { modelUrl, vmdUrl, textureMap = {}, onEr
         }
       });
       renderer.dispose();
+      renderer.forceContextLoss?.();
     },
   };
 }
@@ -534,6 +536,7 @@ export function createVrmStage(canvas, { modelUrl, onError, onReady, headOnly = 
         }
       });
       renderer.dispose();
+      renderer.forceContextLoss?.();
     },
   };
 }

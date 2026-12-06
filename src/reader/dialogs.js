@@ -69,6 +69,13 @@ function fileBase64(file) {
   });
 }
 
+function base64Blob(base64, mime) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes], { type: mime || "audio/mpeg" });
+}
+
 function select(options, value) {
   const node = el("select", "teto-input");
   for (const [key, label] of options) {
@@ -286,6 +293,7 @@ export function openVoiceDialog(app, { onClosed } = {}) {
     const saveTranscript = async () => {
       await ctx.call("voiceConfig.set", { characterId: app.character.id, promptText: prompt.value, promptLang: promptLang.value });
       await app.refreshVoiceState();
+      app.narrator.clearCache();
     };
     prompt.addEventListener("change", () => { void saveTranscript().catch(() => {}); });
     promptLang.addEventListener("change", () => { void saveTranscript().catch(() => {}); });
@@ -301,6 +309,7 @@ export function openVoiceDialog(app, { onClosed } = {}) {
         const dataBase64 = await fileBase64(file);
         const result = await ctx.call("voiceRef.save", { characterId: app.character.id, filename: file.name, dataBase64 });
         await app.refreshVoiceState();
+        app.narrator.clearCache();
         refStatus.textContent = `Reference saved: ${result.refName} (${formatBytes(result.refBytes)})`;
       } catch (error) {
         refStatus.textContent = error instanceof Error ? error.message : "Could not save the reference.";
@@ -339,9 +348,8 @@ export function openVoiceDialog(app, { onClosed } = {}) {
           `Hello! I'm ${app.character.name}. Let's study together.`,
           { strict: true, engine: app.settings.engine },
         ));
-        const buffer = await app.audio.decodeBase64(result.audioBase64);
-        app.audio.stop();
-        app.audio.play(buffer);
+        app.narrator.stop();
+        void app.narrator.playClip(base64Blob(result.audioBase64, result.mime));
         const name = { fish: "Fish Audio", rvc: "RVC", clone: "GPT-SoVITS", edge: "Edge" }[result.engine] || result.engine;
         status.textContent = `Playing the ${name} voice${result.cached ? " (cached)" : ""}.`;
       } catch (error) {

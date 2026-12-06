@@ -86,7 +86,8 @@ See [docs/TETO.md](docs/TETO.md) for model/voice details and licensing.
 - **Read with Teto** in the teaching/practice top bar, or `Ctrl/Cmd+Shift+U`.
 - **Question prompts:** when a question/recall card appears (including one opened from the dock), Teto reads the prompt itself and not your answer, verdict or thinking. This also applies to **Read with Teto**.
 - **Automatic reading:** new prompts — including probe prompts — start on their own after the turn settles. Turn off **Read each new prompt automatically (including probes)** in settings to disable this.
-- **Start position:** scroll so the paragraph you want is at the top of the lesson, then press **Read with Teto**. While she is reading, click any paragraph to jump there and continue from it.
+- **Start position:** scroll so the paragraph you want is at the top of the lesson, then press **Read with Teto**. While she is reading, click any rendered lesson paragraph or question prompt to jump there and continue from it. Exact matches highlight one block; fuzzy matches highlight the single best block instead of several unrelated lines.
+- **Keyboard shortcuts:** `Alt+K` / `Alt+J` previous / next sentence, `Alt+H` / `Alt+L` back / forward three words, `Alt+R` replay the current sentence. These are plugin actions, so they can be rebound in **Settings → Keyboard shortcuts**.
 - **Chibi:** drag to move; click to pause/resume; double-click for the full reader.
 - Inline reading highlights the spoken sentence (including headings and display equations) in the lesson. Turn off **Read inline in the lesson** in settings to open the full reader on **Read with Teto** instead.
 - **XP / levels:** each completed sentence earns a few XP, finishing a passage earns a bonus, and the first read of the day pays a streak bonus. The badge under the chibi shows level and progress.
