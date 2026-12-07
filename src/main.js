@@ -469,10 +469,10 @@ class App {
       if ((window.getSelection()?.toString() ?? "").trim()) return;
       const block = target.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption");
       if (!block) return;
-      let plan = this.readingPlan;
-      if (!plan?.indexByBlock?.has(block)) {
-        plan = buildReadingPlan({ scope: document, promptFirst: false });
-      }
+      // Always rebuild from the pristine DOM. The previous click may have
+      // replaced a unit with a word-sliced copy, so reusing that plan made a
+      // second click before the first word fall back to the old slice.
+      let plan = buildReadingPlan({ scope: document, promptFirst: false });
       let index = plan.indexByBlock.get(block);
       if (index === undefined) {
         void this.autoReadLatest(this.currentChatId());
