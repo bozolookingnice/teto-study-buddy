@@ -130,6 +130,9 @@ class App {
     this.lastPassages = null;
     this.sourcePassages = null;
     this.readingPassages = null;
+    this.basePlan = null;
+    this.basePlanChatId = "";
+    this.planDirty = true;
     this.promptOffset = 0;
     this.lastSignature = "";
     this.runComplete = false;
@@ -192,8 +195,11 @@ class App {
       },
     });
     this.unsubscribeEvents = this.ctx.onAppEvent((event) => this.onAppEvent(event));
-    this.questionObserver = new MutationObserver(() => this.onQuestionMutation());
-    this.questionObserver.observe(document.body, { childList: true, subtree: true });
+    this.questionObserver = new MutationObserver(() => {
+      this.planDirty = true;
+      this.onQuestionMutation();
+    });
+    this.questionObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
 
     // Registrations must be synchronous during activation. Data and assets are
     // hydrated afterwards; views/actions await `ready` when they actually need it.
@@ -307,6 +313,7 @@ class App {
 
   onAppEvent(event) {
     if (!event || (event.type !== "turn-settled" && event.type !== "record-changed")) return;
+    this.planDirty = true;
     if (this.settings.autoRead === false) return;
     const chatId = event.chatId || this.currentChatId();
     if (!chatId) return;
@@ -315,7 +322,7 @@ class App {
     this.scheduleAutoRead(chatId);
   }
 
-  scheduleAutoRead(chatId, delay = 1400) {
+  scheduleAutoRead(chatId, delay = 550) {
     if (this.settings.autoRead === false) return;
     if (this.autoReadTimer) window.clearTimeout(this.autoReadTimer);
     this.autoReadTimer = window.setTimeout(() => {
@@ -365,7 +372,7 @@ class App {
       if (!chatId) return;
       this.lastQuestionPrompt = prompt;
       this.scheduleAutoRead(chatId, 0);
-    }, 600);
+    }, 250);
   }
 
   latestPromptText() {
@@ -452,9 +459,28 @@ class App {
     this.runComplete = false;
     this.inlineReader.setAnchor(unit.block);
     this.narrator.setSentences(next.sentences, { title: next.title });
+    this.prefetchFrom(index);
     this.narrator.jump(index);
     this.refreshReader();
     return true;
+  }
+
+  documentPlan() {
+    const chatId = this.currentChatId();
+    if (!this.basePlan || this.planDirty || this.basePlanChatId !== chatId) {
+      this.basePlan = buildReadingPlan({ scope: document, promptFirst: false });
+      this.basePlanChatId = chatId;
+      this.planDirty = false;
+    }
+    return this.basePlan;
+  }
+
+  prefetchFrom(index, count = 3) {
+    if (!this.narrator?.sentences?.length) return;
+    for (let offset = 0; offset <= count; offset += 1) {
+      const at = index + offset;
+      if (at >= 0 && at < this.narrator.sentences.length) this.narrator.prefetch(at);
+    }
   }
 
   bindLessonClick() {
@@ -469,10 +495,9 @@ class App {
       if ((window.getSelection()?.toString() ?? "").trim()) return;
       const block = target.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption");
       if (!block) return;
-      // Always rebuild from the pristine DOM. The previous click may have
-      // replaced a unit with a word-sliced copy, so reusing that plan made a
-      // second click before the first word fall back to the old slice.
-      let plan = buildReadingPlan({ scope: document, promptFirst: false });
+      // Use a pristine cached plan. A word-sliced plan is never stored here,
+      // so clicking a different word on the same line starts there.
+      let plan = this.documentPlan();
       let index = plan.indexByBlock.get(block);
       if (index === undefined) {
         void this.autoReadLatest(this.currentChatId());
@@ -577,7 +602,7 @@ class App {
     // sentence has a block identity. No global text search is involved.
     let plan = context.autoRead
       ? planForLatestAssistant({ promptFirst: true })
-      : buildReadingPlan({ scope: document, promptFirst: false });
+      : this.documentPlan();
     if (!plan.sentences.length) {
       const fallback = selectPassages(context.view, this.mode);
       plan = { ...fallback, units: [], unitsByBlock: new Map(), indexByBlock: new Map() };
@@ -620,6 +645,7 @@ class App {
     this.inlineListener = listener;
     this.setNarratorListener(listener);
     if (!ok) console.warn("Teto: CSS Custom Highlight API is unavailable in this window.");
+    this.prefetchFrom(start);
     await this.narrator.start(start);
   }
 
