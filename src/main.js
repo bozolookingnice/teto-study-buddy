@@ -11,9 +11,10 @@ import { Stage3DAdapter } from "./reader/stage3dadapter.js";
 import { mountReader } from "./reader/ui.js";
 import { open3DDialog, openAssetsDialog, openVoiceDialog } from "./reader/dialogs.js";
 import { markdownToSpeech, selectPassages, splitSentences } from "./reader/extract.js";
-import { InlineReader, visibleLessonBlocks, sentenceIndexForBlock } from "./inline-reader.js";
+import { InlineReader, visibleLessonBlocks } from "./inline-reader.js";
 import { FloatingHead } from "./floating-head.js";
 import { Progress } from "./reader/progress.js";
+import { buildReadingPlan, planForLatestAssistant } from "./reading-plan.js";
 import {
   EDGE_VOICES, ENGINES, FISH_DEFAULT_VOICE, FISH_MODELS, engineForSource, setEngine, ttsRequest, voiceSource,
 } from "./reader/tts-request.js";
@@ -99,6 +100,29 @@ function base64ToBlob(base64, mime) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
   return new Blob([bytes], { type: mime || "audio/mpeg" });
+}
+
+function wordAtPoint(event, block) {
+  if (!block || !Number.isFinite(event?.clientX) || !Number.isFinite(event?.clientY)) return "";
+  let node = null;
+  let offset = 0;
+  if (typeof document.caretPositionFromPoint === "function") {
+    const position = document.caretPositionFromPoint(event.clientX, event.clientY);
+    node = position?.offsetNode ?? null;
+    offset = position?.offset ?? 0;
+  } else if (typeof document.caretRangeFromPoint === "function") {
+    const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+    node = range?.startContainer ?? null;
+    offset = range?.startOffset ?? 0;
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE || !block.contains(node)) return "";
+  const text = node.nodeValue || "";
+  let start = Math.max(0, Math.min(offset, text.length));
+  let end = start;
+  while (start > 0 && /[\p{L}\p{N}]/u.test(text[start - 1])) start -= 1;
+  while (end < text.length && /[\p{L}\p{N}]/u.test(text[end])) end += 1;
+  const word = text.slice(start, end).trim();
+  return word.length >= 2 ? word : "";
 }
 
 class App {
@@ -425,30 +449,6 @@ class App {
     catch (error) { console.warn("Teto auto-read failed.", error); }
   }
 
-  renderedPassages() {
-    const selector = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
-    const blocks = [...document.querySelectorAll(`.lh-source-passage ${selector}`)]
-      .filter((element) => element.isConnected && element.getClientRects().length && element.innerText.trim())
-      .filter((element) => !element.closest("pre, code"));
-    const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(selector)));
-    const sentences = [];
-    const indexByBlock = new Map();
-    for (const block of (leaves.length ? leaves : blocks)) {
-      const spoken = markdownToSpeech(block.innerText.trim());
-      const parts = splitSentences(spoken);
-      if (!parts.length) continue;
-      indexByBlock.set(block, sentences.length);
-      sentences.push(...parts);
-    }
-    // A click may land on a non-leaf wrapper; give wrappers the same index as
-    // their first leaf so the lookup cannot miss.
-    for (const block of blocks) {
-      if (indexByBlock.has(block)) continue;
-      const leaf = [...block.querySelectorAll(selector)].find((child) => indexByBlock.has(child));
-      if (leaf) indexByBlock.set(block, indexByBlock.get(leaf));
-    }
-    return { title: "Rendered lesson", messages: [], sentences, indexByBlock };
-  }
 
   bindLessonClick() {
     if (this.disposed || this.activationSignal.aborted) return;
@@ -459,71 +459,25 @@ class App {
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
       if (target.closest("button, a, input, select, textarea, [contenteditable='true'], .teto-chibi, .teto-reader, .teto-dialog")) return;
-      const passage = target.closest(".lh-source-passage, .mb-3.font-medium");
-      if (!passage) return;
       if ((window.getSelection()?.toString() ?? "").trim()) return;
-      const block = target.closest("p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, figcaption") ?? passage;
-      const promptBlock = Boolean(target.closest(".mb-3.font-medium"));
-      if (!promptBlock && !this.lastPassages?.sentences?.length) {
+      const block = target.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption");
+      if (!block) return;
+      let plan = this.readingPlan;
+      if (!plan?.indexByBlock?.has(block)) {
+        plan = buildReadingPlan({ scope: document, promptFirst: false });
+      }
+      const index = plan.indexByBlock.get(block);
+      if (index === undefined) {
         void this.autoReadLatest(this.currentChatId());
         return;
       }
-      this.runComplete = false;
-      if (promptBlock) {
-        const index = sentenceIndexForBlock(this.readingPassages?.sentences ?? [], block);
-        if (index >= 0 && this.narrator.sentences.length) {
-          this.inlineReader.setAnchor(block);
-          this.narrator.jump(index);
-        } else {
-          const sentences = splitSentences(markdownToSpeech(passage.innerText.trim()));
-          if (sentences.length) {
-            this.lastQuestionPrompt = passage.innerText.trim();
-            this.promptOffset = 0;
-            this.inlineReader.setAnchor(block);
-            this.narrator.setSentences(sentences, { title: "Question" });
-            this.narrator.jump(0);
-          }
-        }
-        return;
-      }
-      // The host view only exposes assistant text parts; figures, tool cards
-      // and other rendered lesson paragraphs are not in it. Build the order
-      // from the rendered source passages so any visible line is clickable.
-      const rendered = this.renderedPassages();
-      const renderedSelector = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
-      const allIndex = rendered.indexByBlock.get(block)
-        ?? rendered.indexByBlock.get(block.closest(renderedSelector));
-      if (allIndex !== undefined) {
-        this.sourcePassages = rendered;
-        this.readingPassages = rendered;
-        this.lastPassages = rendered;
-        this.promptOffset = 0;
-        this.mode = "all";
-        this.inlineReader.setAnchor(block);
-        this.narrator.setSentences(rendered.sentences, { title: rendered.title });
-        this.narrator.jump(allIndex);
-        this.refreshReader();
-        return;
-      }
-      const sourceSentences = this.sourcePassages?.sentences?.length
-        ? this.sourcePassages.sentences
-        : this.lastPassages.sentences;
-      const localIndex = sentenceIndexForBlock(sourceSentences, block);
-      if (localIndex >= 0 && this.narrator.sentences.length) {
-        this.inlineReader.setAnchor(block);
-        this.narrator.jump(localIndex + this.promptOffset);
-      }
+      // Start at the word under the pointer; fall back to the beginning of
+      // the block when the click was on whitespace or an icon.
+      this.jumpToPlanUnit(plan, index, wordAtPoint(event, block));
     };
     document.addEventListener("pointerup", this.lessonClick, true);
   }
 
-  preferredStartIndex(sentences) {
-    for (const block of visibleLessonBlocks().slice(0, 10)) {
-      const index = sentenceIndexForBlock(sentences, block);
-      if (index >= 0) return index;
-    }
-    return 0;
-  }
 
   async awardSentence(event) {
     if (!this.progress) return;
@@ -593,45 +547,43 @@ class App {
     await this.ready;
     if (this.disposed || this.activationSignal.aborted) return;
     this.lastContext = context;
-    const source = selectPassages(context.view, this.mode);
-    // Keep source prose and the actual reading order separate. Clicking a
-    // paragraph must map to the prose sentence, even when a question prompt is
-    // prepended or the automatic view contains both prompt and passage.
+
+    // Inline reading is built from the rendered blocks themselves, so every
+    // sentence has a block identity. No global text search is involved.
+    let plan = context.autoRead
+      ? planForLatestAssistant({ promptFirst: true })
+      : buildReadingPlan({ scope: document, promptFirst: false });
+    if (!plan.sentences.length) {
+      const fallback = selectPassages(context.view, this.mode);
+      plan = { ...fallback, units: [], unitsByBlock: new Map(), indexByBlock: new Map() };
+    }
+    this.readingPlan = plan;
+    this.sourcePassages = plan;
+    this.readingPassages = plan;
+    this.lastPassages = plan;
+    this.promptOffset = 0;
+    if (!context.autoRead) this.lastQuestionPrompt = this.questionPromptForReading();
+
     const top = visibleLessonBlocks()[0];
-    const topIsPrompt = Boolean(top && (top.matches(".mb-3.font-medium") || top.closest(".mb-3.font-medium")));
-    const promptText = context.autoRead || !topIsPrompt ? "" : this.questionPromptForReading();
-    if (!context.autoRead) this.lastQuestionPrompt = promptText;
-    const promptSentences = promptText && promptText.length >= 8
-      ? splitSentences(markdownToSpeech(promptText))
-      : [];
-    const sentences = [...promptSentences, ...source.sentences];
-    const passages = {
-      ...source,
-      sentences,
-      title: promptSentences.length ? "Question first" : source.title,
-    };
-    this.sourcePassages = source;
-    this.readingPassages = passages;
-    this.lastPassages = source;
-    this.promptOffset = promptSentences.length;
-    const preferred = promptSentences.length
-      ? 0
-      : this.promptOffset + this.preferredStartIndex(source.sentences);
+    const preferred = plan.indexByBlock.get(top) ?? 0;
     const start = Number.isInteger(startIndex) && startIndex >= 0
-      ? Math.min(startIndex, Math.max(0, sentences.length - 1))
-      : Math.min(preferred, Math.max(0, sentences.length - 1));
+      ? Math.min(startIndex, Math.max(0, plan.sentences.length - 1))
+      : Math.min(context.autoRead ? 0 : preferred, Math.max(0, plan.sentences.length - 1));
+
     this.runComplete = false;
     this.inlineReader.clear();
-    const startBlock = visibleLessonBlocks()[0];
-    if (startBlock) this.inlineReader.setAnchor(startBlock);
+    if (top) this.inlineReader.setAnchor(top);
     void this.audio.ensure().catch(() => {});
-    this.narrator.setSentences(sentences, { title: passages.title });
+    this.narrator.setSentences(plan.sentences, { title: plan.title });
     const ok = this.inlineReader.attach();
     if (this.inlineListener) this.clearNarratorListener(this.inlineListener);
     const listener = (event) => {
       if (event.type === "sentence") {
-        const found = this.inlineReader.highlight(event.text, { scroll: this.settings.autoScroll !== false });
-        if (!found) console.warn("Teto: could not anchor the sentence in the visible lesson text.");
+        const unit = this.readingPlan?.units?.[event.index];
+        const found = unit
+          ? this.inlineReader.highlightUnit(unit, { scroll: this.settings.autoScroll !== false })
+          : this.inlineReader.highlight(event.text, { scroll: this.settings.autoScroll !== false });
+        if (!found) console.warn("Teto: could not anchor the sentence in the rendered lesson.");
       }
       if (event.type === "state") {
         if (event.state !== "playing") this.inlineReader.stopWords();

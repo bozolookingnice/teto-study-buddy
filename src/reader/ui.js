@@ -262,6 +262,7 @@ export function mountReader(app, container, signal, { view, passages, autoStart 
     app.sourcePassages = nextPassages;
     app.readingPassages = nextPassages;
     app.promptOffset = 0;
+    app.readingPlan = null;
     sentences = nextPassages.sentences;
     narrator.setSentences(sentences, { title: nextPassages.title });
     sourceEl.textContent = nextPassages.title;

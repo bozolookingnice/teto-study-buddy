@@ -431,6 +431,43 @@ export class InlineReader {
     return true;
   }
 
+  /**
+   * Highlight one unit from the DOM reading plan. The block is already known,
+   * so a repeated sentence elsewhere can never steal the highlight.
+   */
+  highlightUnit(unit, { scroll = true } = {}) {
+    if (!unit?.block?.isConnected || !unit.text) return false;
+    this.sentence = unit.text;
+    if (!supported()) return false;
+    const scan = scanBlock(unit.block);
+    if (!scan.map.length) return false;
+    const needle = compact(unit.text);
+    const at = needle ? scan.chars.indexOf(needle) : -1;
+    let range = at >= 0 ? rangeBetween(scan.map[at], scan.map[at + needle.length - 1]) : null;
+    if (!range) range = wholeBlockRange(scan);
+    if (!range) return false;
+    this.stopWords();
+    this.lastElement = unit.block;
+    this.words = at >= 0 ? compactWords(unit.text) : [];
+    this.loc = {
+      block: { ...scan, element: unit.block },
+      at: Math.max(0, at),
+      needleLength: needle.length,
+      exact: at >= 0,
+      range,
+      ranges: [range],
+      element: unit.block,
+      words: this.words,
+    };
+    try { CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(range)); }
+    catch { return false; }
+    if (scroll) {
+      try { unit.block.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { /* ignore */ }
+    }
+    if (this.loc.exact) this.startWords();
+    return true;
+  }
+
   startWords() {
     this.stopWords();
     if (!this.loc?.exact || !this.words.length || !supported()) return;
