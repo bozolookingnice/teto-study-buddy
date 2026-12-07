@@ -36,6 +36,13 @@ test("splitSentences merges tiny fragments and caps length", () => {
   assert.ok(chunks.length > 1);
 });
 
+test("splitSentences keeps list items on separate lines", () => {
+  assert.deepEqual(
+    splitSentences("Intro sentence.\nFirst bullet explains the setup.\nSecond bullet adds the condition."),
+    ["Intro sentence.", "First bullet explains the setup.", "Second bullet adds the condition."],
+  );
+});
+
 test("extractMessages only reads assistant text parts", () => {
   const view = {
     transcript: [

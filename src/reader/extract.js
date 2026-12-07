@@ -212,28 +212,39 @@ function splitLong(sentence, limit) {
 
 /** Sentence-ish chunks, each short enough for one TTS request. */
 export function splitSentences(text, { maxLength = 260 } = {}) {
-  const source = String(text ?? "").replace(/\s+/g, " ").trim();
-  if (!source) return [];
-  let segments;
-  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
-    const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
-    segments = [...segmenter.segment(source)].map((part) => part.segment);
-  } else {
-    segments = source.split(/(?<=[.!?])\s+/);
-  }
+  const blocks = String(text ?? "")
+    .split(/\n+/u)
+    .map((line) => line.replace(/[ \t]+/gu, " ").trim())
+    .filter(Boolean);
+  if (!blocks.length) return [];
 
-  const merged = [];
-  for (const raw of segments) {
-    const sentence = raw.trim();
-    if (!sentence) continue;
-    const previous = merged[merged.length - 1];
-    if (previous && (previous.length < 28 || sentence.length < 12) && previous.length + sentence.length < maxLength) {
-      merged[merged.length - 1] = `${previous} ${sentence}`;
+  const result = [];
+  for (const block of blocks) {
+    let segments;
+    if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+      const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
+      segments = [...segmenter.segment(block)].map((part) => part.segment);
     } else {
-      merged.push(sentence);
+      segments = block.split(/(?<=[.!?])\s+/u);
     }
+
+    const merged = [];
+    for (const raw of segments) {
+      const sentence = raw.trim();
+      if (!sentence) continue;
+      const previous = merged[merged.length - 1];
+      if (previous && (previous.length < 28 || sentence.length < 12) && previous.length + sentence.length < maxLength) {
+        merged[merged.length - 1] = `${previous} ${sentence}`;
+      } else {
+        merged.push(sentence);
+      }
+    }
+    // A newline is a real boundary: list items, headings and paragraphs must
+    // not be glued onto the previous line. That was making the first bullet
+    // disappear into the intro sentence and highlighting the second bullet.
+    result.push(...merged.flatMap((sentence) => splitLong(sentence, maxLength)).filter(Boolean));
   }
-  return merged.flatMap((sentence) => splitLong(sentence, maxLength)).filter(Boolean);
+  return result;
 }
 
 /** Committed assistant prose from the host-projected transcript. */
