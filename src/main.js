@@ -450,6 +450,34 @@ class App {
   }
 
 
+  jumpToPlanUnit(plan, index, word = "") {
+    const unit = plan?.units?.[index];
+    if (!unit) return false;
+    let next = plan;
+    if (word) {
+      const at = unit.text.toLowerCase().indexOf(word.toLowerCase());
+      if (at > 0) {
+        const units = [...plan.units];
+        const sentences = [...plan.sentences];
+        units[index] = { ...unit, text: unit.text.slice(at) };
+        sentences[index] = units[index].text;
+        next = { ...plan, units, sentences };
+      }
+    }
+    this.readingPlan = next;
+    this.sourcePassages = next;
+    this.readingPassages = next;
+    this.lastPassages = next;
+    this.promptOffset = 0;
+    this.mode = "all";
+    this.runComplete = false;
+    this.inlineReader.setAnchor(unit.block);
+    this.narrator.setSentences(next.sentences, { title: next.title });
+    this.narrator.jump(index);
+    this.refreshReader();
+    return true;
+  }
+
   bindLessonClick() {
     if (this.disposed || this.activationSignal.aborted) return;
     if (this.lessonClick) return;

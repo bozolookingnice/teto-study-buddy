@@ -441,18 +441,41 @@ export class InlineReader {
     if (!supported()) return false;
     const scan = scanBlock(unit.block);
     if (!scan.map.length) return false;
-    const needle = compact(unit.text);
-    const at = needle ? scan.chars.indexOf(needle) : -1;
-    let range = at >= 0 ? rangeBetween(scan.map[at], scan.map[at + needle.length - 1]) : null;
+    const words = compactWords(unit.text);
+    let at = -1;
+    let length = 0;
+    let matched = words;
+    const full = compact(unit.text);
+    if (full) {
+      at = scan.chars.indexOf(full);
+      if (at >= 0) length = full.length;
+    }
+    if (at < 0) {
+      // Math is verbalized ("∈" -> "in") so the tail of a spoken sentence no
+      // longer matches the rendered block. Anchor by the longest matching
+      // word prefix from the clicked word, then highlight that prefix.
+      for (let count = words.length - 1; count >= 1; count -= 1) {
+        const prefix = words.slice(0, count).map((word) => word.text).join("");
+        if (prefix.length < 3) continue;
+        const found = scan.chars.indexOf(prefix);
+        if (found >= 0) {
+          at = found;
+          length = prefix.length;
+          matched = words.slice(0, count);
+          break;
+        }
+      }
+    }
+    let range = at >= 0 && length ? rangeBetween(scan.map[at], scan.map[at + length - 1]) : null;
     if (!range) range = wholeBlockRange(scan);
     if (!range) return false;
     this.stopWords();
     this.lastElement = unit.block;
-    this.words = at >= 0 ? compactWords(unit.text) : [];
+    this.words = at >= 0 ? matched : [];
     this.loc = {
       block: { ...scan, element: unit.block },
       at: Math.max(0, at),
-      needleLength: needle.length,
+      needleLength: length,
       exact: at >= 0,
       range,
       ranges: [range],
