@@ -154,7 +154,7 @@ function candidateBlocks() {
     const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(BLOCK_SELECTOR)));
     chosen.push(...(leaves.length ? leaves : (blocks.length ? blocks : [root])));
   }
-  return chosen.map(scanBlock).filter((block) => block.chars.length > 0);
+  return chosen.map(scanBlock).filter((block) => block.chars.length > 0).sort(documentOrder);
 }
 
 function rangeBetween(start, end) {
@@ -212,7 +212,7 @@ function documentOrder(a, b) {
  * highlighted so headings, display equations and prose that the spoken form
  * paraphrases are all covered.
  */
-function fuzzyLocation(sentence) {
+function fuzzyLocation(sentence, anchor = null) {
   const words = compactWords(sentence);
   if (words.length < 2) return null;
   const texts = words.map((word) => word.text);
@@ -230,6 +230,8 @@ function fuzzyLocation(sentence) {
       if (significant < 2) continue;
       if (needle.join("").length < 12) continue;
       for (const block of blocks) {
+        if (anchor?.isConnected && block.element !== anchor
+          && !(anchor.compareDocumentPosition(block.element) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
         const run = findTokenRun(block, needle);
         if (run) {
           primary = block;
@@ -276,17 +278,29 @@ function fuzzyLocation(sentence) {
   return { block: best.block, exact: false, range, ranges: [range], element: best.block.element };
 }
 
-function findText(sentence) {
+function findText(sentence, anchor = null) {
   const needle = compact(sentence);
   if (!needle) return null;
   const blocks = candidateBlocks();
+  const words = compactWords(sentence);
+  const matches = [];
   for (const block of blocks) {
-    const at = block.chars.indexOf(needle);
-    if (at < 0) continue;
-    const loc = exactLocation(block, at, needle.length, compactWords(sentence));
-    if (loc) return loc;
+    let at = block.chars.indexOf(needle);
+    while (at >= 0) {
+      const loc = exactLocation(block, at, needle.length, words);
+      if (loc) matches.push(loc);
+      at = block.chars.indexOf(needle, at + needle.length);
+    }
   }
-  return fuzzyLocation(sentence);
+  if (matches.length) {
+    if (anchor?.isConnected) {
+      const after = matches.find((loc) => loc.element === anchor
+        || (anchor.compareDocumentPosition(loc.element) & Node.DOCUMENT_POSITION_FOLLOWING));
+      if (after) return after;
+    }
+    return matches[0];
+  }
+  return fuzzyLocation(sentence, anchor);
 }
 
 /** Rendered lesson blocks currently on screen, topmost first. */
@@ -371,6 +385,15 @@ export class InlineReader {
     this.words = [];
     this.wordTimer = 0;
     this.currentWord = -1;
+    this.lastElement = null;
+  }
+
+  setAnchor(element) {
+    const block = element?.closest?.("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption");
+    this.lastElement = block
+      ?? element?.querySelector?.("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption")
+      ?? element
+      ?? null;
   }
 
   attach() {
@@ -381,15 +404,18 @@ export class InlineReader {
   highlight(sentence, { scroll = true } = {}) {
     this.sentence = sentence;
     if (!supported()) return false;
-    const loc = findText(sentence);
+    const loc = findText(sentence, this.lastElement);
     // Never leave an older sentence highlighted under a sentence Teto is
     // currently speaking; a stale highlight is worse than no highlight.
     if (!loc) {
+      const anchor = this.lastElement;
       this.clear();
+      this.lastElement = anchor;
       return false;
     }
     this.stopWords();
     this.loc = loc;
+    this.lastElement = loc.element;
     this.words = loc.words || [];
     try {
       CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(...loc.ranges));
@@ -445,5 +471,6 @@ export class InlineReader {
     this.loc = null;
     this.sentence = "";
     this.words = [];
+    this.lastElement = null;
   }
 }

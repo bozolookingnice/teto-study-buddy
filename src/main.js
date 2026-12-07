@@ -472,12 +472,14 @@ class App {
       if (promptBlock) {
         const index = sentenceIndexForBlock(this.readingPassages?.sentences ?? [], block);
         if (index >= 0 && this.narrator.sentences.length) {
+          this.inlineReader.setAnchor(block);
           this.narrator.jump(index);
         } else {
           const sentences = splitSentences(markdownToSpeech(passage.innerText.trim()));
           if (sentences.length) {
             this.lastQuestionPrompt = passage.innerText.trim();
             this.promptOffset = 0;
+            this.inlineReader.setAnchor(block);
             this.narrator.setSentences(sentences, { title: "Question" });
             this.narrator.jump(0);
           }
@@ -497,6 +499,7 @@ class App {
         this.lastPassages = rendered;
         this.promptOffset = 0;
         this.mode = "all";
+        this.inlineReader.setAnchor(block);
         this.narrator.setSentences(rendered.sentences, { title: rendered.title });
         this.narrator.jump(allIndex);
         this.refreshReader();
@@ -506,7 +509,10 @@ class App {
         ? this.sourcePassages.sentences
         : this.lastPassages.sentences;
       const localIndex = sentenceIndexForBlock(sourceSentences, block);
-      if (localIndex >= 0 && this.narrator.sentences.length) this.narrator.jump(localIndex + this.promptOffset);
+      if (localIndex >= 0 && this.narrator.sentences.length) {
+        this.inlineReader.setAnchor(block);
+        this.narrator.jump(localIndex + this.promptOffset);
+      }
     };
     document.addEventListener("pointerup", this.lessonClick, true);
   }
@@ -591,7 +597,9 @@ class App {
     // Keep source prose and the actual reading order separate. Clicking a
     // paragraph must map to the prose sentence, even when a question prompt is
     // prepended or the automatic view contains both prompt and passage.
-    const promptText = context.autoRead ? "" : this.questionPromptForReading();
+    const top = visibleLessonBlocks()[0];
+    const topIsPrompt = Boolean(top && (top.matches(".mb-3.font-medium") || top.closest(".mb-3.font-medium")));
+    const promptText = context.autoRead || !topIsPrompt ? "" : this.questionPromptForReading();
     if (!context.autoRead) this.lastQuestionPrompt = promptText;
     const promptSentences = promptText && promptText.length >= 8
       ? splitSentences(markdownToSpeech(promptText))
@@ -606,9 +614,7 @@ class App {
     this.readingPassages = passages;
     this.lastPassages = source;
     this.promptOffset = promptSentences.length;
-    const top = visibleLessonBlocks()[0];
-    const topIsPrompt = Boolean(top && (top.matches(".mb-3.font-medium") || top.closest(".mb-3.font-medium")));
-    const preferred = promptSentences.length && topIsPrompt
+    const preferred = promptSentences.length
       ? 0
       : this.promptOffset + this.preferredStartIndex(source.sentences);
     const start = Number.isInteger(startIndex) && startIndex >= 0
@@ -616,6 +622,8 @@ class App {
       : Math.min(preferred, Math.max(0, sentences.length - 1));
     this.runComplete = false;
     this.inlineReader.clear();
+    const startBlock = visibleLessonBlocks()[0];
+    if (startBlock) this.inlineReader.setAnchor(startBlock);
     void this.audio.ensure().catch(() => {});
     this.narrator.setSentences(sentences, { title: passages.title });
     const ok = this.inlineReader.attach();
