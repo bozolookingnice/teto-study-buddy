@@ -14,7 +14,7 @@ import { markdownToSpeech, selectPassages, splitSentences } from "./reader/extra
 import { InlineReader, visibleLessonBlocks } from "./inline-reader.js";
 import { FloatingHead } from "./floating-head.js";
 import { Progress } from "./reader/progress.js";
-import { buildReadingPlan, planForLatestAssistant } from "./reading-plan.js";
+import { buildReadingPlan, planForLatestAssistant, planAtOffset, rawOffsetAtPoint } from "./reading-plan.js";
 import {
   EDGE_VOICES, ENGINES, FISH_DEFAULT_VOICE, FISH_MODELS, engineForSource, setEngine, ttsRequest, voiceSource,
 } from "./reader/tts-request.js";
@@ -102,28 +102,7 @@ function base64ToBlob(base64, mime) {
   return new Blob([bytes], { type: mime || "audio/mpeg" });
 }
 
-function wordAtPoint(event, block) {
-  if (!block || !Number.isFinite(event?.clientX) || !Number.isFinite(event?.clientY)) return "";
-  let node = null;
-  let offset = 0;
-  if (typeof document.caretPositionFromPoint === "function") {
-    const position = document.caretPositionFromPoint(event.clientX, event.clientY);
-    node = position?.offsetNode ?? null;
-    offset = position?.offset ?? 0;
-  } else if (typeof document.caretRangeFromPoint === "function") {
-    const range = document.caretRangeFromPoint(event.clientX, event.clientY);
-    node = range?.startContainer ?? null;
-    offset = range?.startOffset ?? 0;
-  }
-  if (!node || node.nodeType !== Node.TEXT_NODE || !block.contains(node)) return "";
-  const text = node.nodeValue || "";
-  let start = Math.max(0, Math.min(offset, text.length));
-  let end = start;
-  while (start > 0 && /[\p{L}\p{N}]/u.test(text[start - 1])) start -= 1;
-  while (end < text.length && /[\p{L}\p{N}]/u.test(text[end])) end += 1;
-  const word = text.slice(start, end).trim();
-  return word.length >= 2 ? word : "";
-}
+
 
 class App {
   constructor(ctx) {
@@ -494,14 +473,32 @@ class App {
       if (!plan?.indexByBlock?.has(block)) {
         plan = buildReadingPlan({ scope: document, promptFirst: false });
       }
-      const index = plan.indexByBlock.get(block);
+      let index = plan.indexByBlock.get(block);
       if (index === undefined) {
         void this.autoReadLatest(this.currentChatId());
         return;
       }
-      // Start at the word under the pointer; fall back to the beginning of
-      // the block when the click was on whitespace or an icon.
-      this.jumpToPlanUnit(plan, index, wordAtPoint(event, block));
+      // Resolve the caret to a raw block offset and start at that word.
+      try {
+        let node = null;
+        let offset = 0;
+        if (typeof document.caretPositionFromPoint === "function") {
+          const point = document.caretPositionFromPoint(event.clientX, event.clientY);
+          node = point?.offsetNode ?? null;
+          offset = point?.offset ?? 0;
+        } else if (typeof document.caretRangeFromPoint === "function") {
+          const range = document.caretRangeFromPoint(event.clientX, event.clientY);
+          node = range?.startContainer ?? null;
+          offset = range?.startOffset ?? 0;
+        }
+        const rawOffset = rawOffsetAtPoint(plan, block, node, offset);
+        if (rawOffset != null) {
+          const sliced = planAtOffset(plan, block, rawOffset);
+          plan = sliced.plan;
+          index = sliced.index;
+        }
+      } catch { /* block start */ }
+      this.jumpToPlanUnit(plan, index);
     };
     document.addEventListener("pointerup", this.lessonClick, true);
   }

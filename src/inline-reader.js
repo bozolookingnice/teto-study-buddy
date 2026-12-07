@@ -383,6 +383,7 @@ export class InlineReader {
     this.loc = null;
     this.sentence = "";
     this.words = [];
+    this.wordRanges = [];
     this.wordTimer = 0;
     this.currentWord = -1;
     this.lastElement = null;
@@ -417,6 +418,7 @@ export class InlineReader {
     this.loc = loc;
     this.lastElement = loc.element;
     this.words = loc.words || [];
+    this.wordRanges = [];
     try {
       CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(...loc.ranges));
     } catch {
@@ -436,47 +438,24 @@ export class InlineReader {
    * so a repeated sentence elsewhere can never steal the highlight.
    */
   highlightUnit(unit, { scroll = true } = {}) {
-    if (!unit?.block?.isConnected || !unit.text) return false;
-    this.sentence = unit.text;
+    if (!unit?.block?.isConnected) return false;
     if (!supported()) return false;
-    const scan = scanBlock(unit.block);
-    if (!scan.map.length) return false;
-    const words = compactWords(unit.text);
-    let at = -1;
-    let length = 0;
-    let matched = words;
-    const full = compact(unit.text);
-    if (full) {
-      at = scan.chars.indexOf(full);
-      if (at >= 0) length = full.length;
+    let range = unit.range;
+    if (!range) {
+      const scan = scanBlock(unit.block);
+      range = wholeBlockRange(scan);
     }
-    if (at < 0) {
-      // Math is verbalized ("∈" -> "in") so the tail of a spoken sentence no
-      // longer matches the rendered block. Anchor by the longest matching
-      // word prefix from the clicked word, then highlight that prefix.
-      for (let count = words.length - 1; count >= 1; count -= 1) {
-        const prefix = words.slice(0, count).map((word) => word.text).join("");
-        if (prefix.length < 3) continue;
-        const found = scan.chars.indexOf(prefix);
-        if (found >= 0) {
-          at = found;
-          length = prefix.length;
-          matched = words.slice(0, count);
-          break;
-        }
-      }
-    }
-    let range = at >= 0 && length ? rangeBetween(scan.map[at], scan.map[at + length - 1]) : null;
-    if (!range) range = wholeBlockRange(scan);
     if (!range) return false;
     this.stopWords();
+    this.sentence = unit.text || "";
     this.lastElement = unit.block;
-    this.words = at >= 0 ? matched : [];
+    this.wordRanges = Array.isArray(unit.wordRanges) ? unit.wordRanges : [];
+    this.words = this.wordRanges;
     this.loc = {
-      block: { ...scan, element: unit.block },
-      at: Math.max(0, at),
-      needleLength: length,
-      exact: at >= 0,
+      block: { element: unit.block, map: [], tokens: [] },
+      at: 0,
+      needleLength: 0,
+      exact: this.wordRanges.length > 0,
       range,
       ranges: [range],
       element: unit.block,
@@ -507,6 +486,10 @@ export class InlineReader {
     if (index === this.currentWord) return;
     this.currentWord = index;
     const word = this.words[index];
+    if (word instanceof Range) {
+      try { CSS.highlights.set(WORD_HIGHLIGHT, new Highlight(word)); } catch { /* ignore */ }
+      return;
+    }
     const start = this.loc.block.map[this.loc.at + word.start];
     const end = this.loc.block.map[this.loc.at + word.end - 1];
     if (!start || !end) return;
@@ -531,6 +514,7 @@ export class InlineReader {
     this.loc = null;
     this.sentence = "";
     this.words = [];
+    this.wordRanges = [];
     this.lastElement = null;
   }
 }
