@@ -62,6 +62,17 @@ if (await exists(join(root, "src/stage3d.js"))) {
   });
 }
 
+if (await exists(join(root, "src/haven.js"))) {
+  await build({
+    ...common,
+    entryPoints: [join(root, "src/haven.js")],
+    outfile: join(dist, "assets/haven.js"),
+    format: "esm",
+    platform: "browser",
+    target: ["chrome122"],
+  });
+}
+
 await cp(join(root, "src/assets"), join(dist, "assets"), { recursive: true });
 
 // The host copies every plugin asset into memory and Chromium intermittently

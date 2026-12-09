@@ -10,6 +10,7 @@ import {
 const ASSET_LABELS = {
   idle: "Idle loop", talk: "Talking loop", happy: "Happy loop", think: "Thinking loop",
   icon: "Icon / portrait", mouth: "Mouth sprite", model: "3D model (.glb / .vrm)",
+  vrm: "VRM companion", haven: "Haven model",
   "clip:start": "Start clip", "clip:praise": "Praise clip", "clip:think": "Thinking clip",
   "clip:end": "Finished clip", "clip:error": "Error clip",
 };
@@ -483,7 +484,7 @@ export function openAssetsDialog(app) {
           await acceptFile(kind, input.files && input.files[0]);
           await app.reloadPack();
           refreshList();
-          app.refreshReader();
+          void app.reloadPack();
         } catch (error) {
           status.textContent = error instanceof Error ? error.message : "Import failed.";
         } finally {
@@ -506,7 +507,7 @@ export function openAssetsDialog(app) {
           for (const file of input.files || []) await acceptFile(kind, file);
           await app.reloadPack();
           refreshList();
-          app.refreshReader();
+          void app.reloadPack();
         } catch (error) {
           status.textContent = error instanceof Error ? error.message : "Import failed.";
         } finally {
@@ -540,7 +541,7 @@ export function openAssetsDialog(app) {
       }
       await app.reloadPack();
       refreshList();
-      app.refreshReader();
+      void app.reloadPack();
       status.textContent = saved ? `Imported ${saved} file${saved === 1 ? "" : "s"} from the folder.` : "No recognised filenames in that folder.";
       folder.value = "";
     });
@@ -553,8 +554,8 @@ export function openAssetsDialog(app) {
     const actions = el("div", "teto-dialog__actions");
     const preview = button("Preview here", "teto-btn");
     preview.addEventListener("click", () => {
-      app.refreshReader();
-      status.textContent = "The stage will refresh after you close this dialog.";
+      void app.reloadPack();
+      void app.open3DDialog();
     });
     actions.append(preview);
     const close = button("Close", "teto-btn teto-btn--ghost");
@@ -646,7 +647,7 @@ export function open3DDialog(app) {
       status.textContent = `Saved ${file.name}.`;
       void (kind === "vrm" ? loadVrm(file) : load(file));
     });
-    container.append(field("Load a GLB", modelInput));
+    container.append(field("Rigged companion (VRM / GLB)", modelInput, "Overrides the built-in Teto visual. VRM and GLB rigs are supported; GLB animations play."));
 
 
     async function loadMmd(files) {

@@ -37,9 +37,9 @@ export class FloatingHead {
     const root = document.createElement("div");
     root.className = "teto-chibi";
     root.setAttribute("role", "button");
-    root.setAttribute("aria-label", "Teto — click to pause or continue, Shift+Enter for the full reader");
+    root.setAttribute("aria-label", "Companion — click to pause or continue, double-click for Chibi Haven");
     root.tabIndex = 0;
-    root.title = "Teto — click to pause or continue · double-click for the full reader";
+    root.title = "Companion — click to pause or continue · double-click for Chibi Haven";
     root.innerHTML = `
       <div class="teto-chibi__bubble" hidden></div>
       <div class="teto-chibi__stage">
@@ -70,35 +70,51 @@ export class FloatingHead {
   }
 
   async loadStage() {
-    const vrm = this.app.pack?.vrm;
-    if (!vrm?.blob) {
+    const active = this.app.pack?.activeModel;
+    const vrm = active?.type === "vrm" ? active : (this.app.pack?.vrm ?? active);
+    const model = active?.type !== "vrm" ? active : (this.app.pack?.model ?? active);
+    const customVrm = Boolean(vrm?.blob && !vrm.builtin);
+    if (!vrm?.blob && !model?.blob) {
       this.root?.classList.add("is-fallback");
       return;
     }
     try {
-      this.url = URL.createObjectURL(vrm.blob);
+      const full = Boolean(model?.blob) || customVrm;
+      if (full) {
+        this.root?.classList.add("is-character");
+        this.root?.querySelector(".teto-chibi__stage")?.classList.add("is-character");
+      }
+      this.url = URL.createObjectURL(active?.blob || model?.blob || vrm.blob);
       const module = await import(this.app.pluginAssetUrl("stage3d.js"));
       if (this.disposed) return;
-      const impl = module.createVrmHeadStage(this.canvas, {
+      let impl = null;
+      const options = {
         modelUrl: this.url,
         onReady: () => {
           if (this.disposed) return;
           this.root?.classList.add("is-3d");
           this.root?.classList.remove("is-fallback");
-          impl.setSpeaking(this.speaking);
-          impl.setMouth(this.level);
+          impl?.setSpeaking(this.speaking);
+          impl?.setMouth(this.level);
         },
         onError: (message) => {
+          if (this.disposed) return;
+          this.root?.classList.remove("is-3d");
           this.root?.classList.add("is-fallback");
-          console.warn("Teto chibi: 3D head unavailable.", message);
+          console.warn("Teto chibi: 3D companion unavailable.", message);
         },
-      });
+      };
+      impl = active?.type === "glb" || (!active && model?.blob)
+        ? module.createStage3D(this.canvas, options)
+        : (active?.type === "vrm" || customVrm)
+          ? module.createVrmStage(this.canvas, options)
+          : module.createVrmHeadStage(this.canvas, options);
       this.impl = impl;
       impl.setSpeaking(this.speaking);
       impl.setMouth(this.level);
     } catch (error) {
       this.root?.classList.add("is-fallback");
-      console.warn("Teto chibi: 3D head unavailable.", error);
+      console.warn("Teto chibi: 3D companion unavailable.", error);
     }
   }
 
@@ -125,13 +141,13 @@ export class FloatingHead {
       event.stopPropagation();
       window.clearTimeout(this.clickTimer);
       this.clickTimer = 0;
-      void this.app.openFullReader();
+      void this.app.openHaven();
     });
     root.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.shiftKey) void this.app.openFullReader();
+      if (event.shiftKey) void this.app.openHaven();
       else void this.app.toggleNarration();
     });
   }
@@ -156,8 +172,10 @@ export class FloatingHead {
       if (!this.drag || event.pointerId !== this.drag.pointerId) return;
       if (Math.abs(event.clientX - this.drag.startX) + Math.abs(event.clientY - this.drag.startY) > 4) this.moved = true;
       if (!this.moved) return;
-      const x = Math.max(0, Math.min(window.innerWidth - SIZE, event.clientX - this.drag.dx));
-      const y = Math.max(0, Math.min(window.innerHeight - SIZE, event.clientY - this.drag.dy));
+      const width = root.offsetWidth || SIZE;
+      const height = root.offsetHeight || SIZE;
+      const x = Math.max(0, Math.min(window.innerWidth - width, event.clientX - this.drag.dx));
+      const y = Math.max(0, Math.min(window.innerHeight - height, event.clientY - this.drag.dy));
       root.style.left = `${x}px`;
       root.style.top = `${y}px`;
       root.style.right = "auto";

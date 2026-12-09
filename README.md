@@ -8,8 +8,9 @@ Teto sits beside the lesson in a real VRM model, reads the current teaching/prac
 
 - **Character:** Kasane Teto Voicepeak v1.0 VRM, loaded with three-vrm. Humanoid rig, MToon materials, expressions, blink, and `aa` lip-sync.
 - **Voice:** [Fish Audio](https://fish.audio) cloud TTS with a community Teto voice (default, free `s3-pro-free` model), or the local Teto RVC v2 model over Edge English TTS.
-- **Reader:** latest explanation or whole lesson, complete block-aware sentence highlighting, prefetch, pause/resume, speed control, click-any-paragraph jumping, and automatic reading of every new prompt (teaching, practice and probe phases).
-- **Chibi:** a small always-on Teto head in the corner. It lip-syncs with the voice, can be dragged anywhere, pauses/resumes when clicked, and opens the full reader on double-click.
+- **Inline reader:** complete block-aware sentence highlighting, prefetch, pause/resume, speed control, click-any-word jumping, and automatic reading of every new prompt (teaching, practice and probe phases). There is no separate full reader.
+- **Companion:** a small always-on Teto head in the corner. It lip-syncs with the voice, can be dragged anywhere, and pauses/resumes when clicked. Double-click opens **Chibi Haven**.
+- **Chibi Haven:** an on-page 3D home for arbitrary rigged VRM/GLB companions. Each imported model gets its own cottage, wanders the village, can be called, played with, sent home, and selected as the lesson companion.
 - **Progression:** local reading XP, levels and titles using the [MEE6-style curve](https://github.com/Mee6/Mee6-documentation/blob/master/docs/levels_xp.md), with a daily streak bonus. Everything is stored in the LearnHarness profile; no model calls or network.
 - **No Uma catalog, no Uma assets, no Special Week demo.** This project is Teto-only. The old Uma project is left untouched in `../uma-study-buddy`.
 
@@ -68,11 +69,11 @@ Then open a teaching/practice session. Teto reads every new prompt automatically
 - `Cloned voice · RVC`
 - `Reading aloud`
 
-Double-click the chibi for the large reader with the 3D VRM stage (`3D VRM`).
+Double-click the chibi for **Chibi Haven**, or use the button on the plugin home view. Import VRM/GLB models there; select a companion and press **Use in lesson** to replace the on-page model. The separate full reader has been removed.
 
 If the server is not running, the plugin falls back to Edge TTS.
 
-On this CPU-only machine, a typical sentence takes roughly 10–16 seconds to synthesize (about 1.3–2× its spoken duration), and the first sentence after clicking is usually 10–20 seconds. The reader prefetches the next three sentences and caches repeats, so normal lessons stay continuous; long sentences and heavy CPU load can still leave gaps.
+On this CPU-only machine, a typical sentence takes roughly 10–16 seconds to synthesize (about 1.3–2× its spoken duration), and the first sentence after clicking is usually 10–20 seconds. The narrator prefetches the next three sentences and caches repeats, so normal lessons stay continuous; long sentences and heavy CPU load can still leave gaps.
 
 ## Voice notes
 
@@ -88,19 +89,20 @@ See [docs/TETO.md](docs/TETO.md) for model/voice details and licensing.
 - **Automatic reading:** new prompts — including probe prompts — start on their own after the turn settles. Turn off **Read each new prompt automatically (including probes)** in settings to disable this.
 - **Start position:** scroll so the paragraph you want is at the top of the lesson, then press **Read with Teto**. While she is reading, click any word in a rendered lesson block or question prompt to start from that word; clicking whitespace starts at the beginning of the block. The highlighter is block-indexed, so lists, repeated lines and line breaks cannot shift it to another paragraph.
 - **Keyboard shortcuts:** `Alt+P` pause / resume, `Alt+K` / `Alt+J` previous / next sentence, `Alt+H` / `Alt+L` back / forward three words, `Alt+R` replay the current sentence. These are plugin actions, so they can be rebound in **Settings → Keyboard shortcuts**.
-- **Chibi:** drag to move; click to pause/resume; double-click for the full reader.
-- Inline reading highlights the spoken sentence (including headings and display equations) in the lesson. Turn off **Read inline in the lesson** in settings to open the full reader on **Read with Teto** instead.
-- **XP / levels:** each completed sentence earns a few XP, finishing a passage earns a bonus, and the first read of the day pays a streak bonus. The badge under the chibi shows level and progress.
-- **Latest explanation** / **whole lesson** toggle, sentence jumping, play/pause, previous/next, stop and speed live in the full reader.
+- **Companion:** drag to move; click to pause/resume; double-click for **Chibi Haven**; `Shift+Enter` opens the haven too.
+- **Chibi Haven:** drag to orbit, scroll to zoom, click a companion to select it. **Call**, **Play**, **Go home**, and **Use in lesson** are in the selected card. **Add model** accepts `.vrm` and `.glb`.
+- **XP / levels:** each completed sentence earns a few XP, finishing a passage earns a bonus, and the first read of the day pays a streak bonus. The badge under the companion shows level and progress.
 - **Character** opens model/clip import; **Voice** switches between Fish Audio, Edge, RVC, and GPT-SoVITS, and holds the Fish Audio key and voice search; **Cheer me on** uses reaction clips when installed.
 
 ## Project layout
 
 ```text
 manifest.json            plugin identity (teto-study-buddy)
-src/main.js              activation, action, chibi wiring, settings
-src/floating-head.js     draggable VRM chibi (fallback head crop)
-src/inline-reader.js     complete, multi-range lesson highlighting
+src/main.js              activation, action, companion wiring, settings
+src/floating-head.js     draggable companion (VRM/GLB full body for imports)
+src/haven.js             Chibi Haven three.js village
+src/reading-plan.js      exact DOM reading units/ranges
+src/inline-reader.js     block-aware sentence highlighting
 src/reader/progress.js   local XP, levels, titles and streaks
 src/backend.cjs          Edge/RVC/GPT-SoVITS TTS + cache
 src/reader/              reader, narration, stage adapters, dialogs

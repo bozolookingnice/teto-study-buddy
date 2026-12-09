@@ -5,7 +5,7 @@
  * Highlighting is then a Range lookup, not a text search, so repeated words,
  * bullets, math symbols and line breaks cannot point at an older occurrence.
  */
-import { markdownToSpeech, splitSentences } from "./reader/extract.js";
+import { markdownToSpeech } from "./reader/extract.js";
 
 export const BLOCK_SELECTOR = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
 const SOURCE_SELECTOR = ".lh-source-passage";
@@ -117,11 +117,38 @@ function segments(raw) {
   return result;
 }
 
+export function rawPieces(raw, maxLength = 260) {
+  const result = [];
+  for (const part of segments(raw)) {
+    let start = part.start;
+    let end = part.end;
+    while (start < end && /\s/u.test(raw[start])) start += 1;
+    while (end > start && /\s/u.test(raw[end - 1])) end -= 1;
+    while (end - start > maxLength) {
+      const limit = start + maxLength;
+      let cut = -1;
+      for (const mark of ["; ", ": ", ", ", " "]) {
+        const at = raw.lastIndexOf(mark, limit);
+        if (at > start + maxLength * 0.45) { cut = at + mark.length; break; }
+      }
+      if (cut <= start) cut = limit;
+      while (cut > start && /\s/u.test(raw[cut - 1])) cut -= 1;
+      if (cut <= start) cut = limit;
+      result.push({ start, end: cut });
+      start = cut;
+      while (start < end && /\s/u.test(raw[start])) start += 1;
+    }
+    if (end > start) result.push({ start, end });
+  }
+  return result;
+}
+
 /**
- * @param {{scope?: Document|Element, promptFirst?: boolean, includePrompts?: boolean}} options
+ * @param {{scope?: Document|Element, promptFirst?: boolean, includePrompts?: boolean, promptLimit?: number}} options
  */
-export function buildReadingPlan({ scope = document, promptFirst = false, includePrompts = true } = {}) {
-  const prompts = includePrompts ? promptBlocks(scope) : [];
+export function buildReadingPlan({ scope = document, promptFirst = false, includePrompts = true, promptLimit = 0 } = {}) {
+  let prompts = includePrompts ? promptBlocks(scope) : [];
+  if (promptLimit > 0) prompts = prompts.slice(-promptLimit);
   const lessons = lessonBlocks(scope);
   const promptSet = new Set(prompts);
   const ordered = promptFirst
@@ -140,29 +167,21 @@ export function buildReadingPlan({ scope = document, promptFirst = false, includ
     rawByBlock.set(block, info);
     const blockUnits = [];
     const start = sentences.length;
-    for (const part of segments(info.raw)) {
-      let { start: rawStart, end: rawEnd } = part;
-      while (rawStart < rawEnd && /\s/u.test(info.raw[rawStart])) rawStart += 1;
-      while (rawEnd > rawStart && /\s/u.test(info.raw[rawEnd - 1])) rawEnd -= 1;
+    for (const part of rawPieces(info.raw)) {
+      const rawStart = part.start;
+      const rawEnd = part.end;
       if (rawStart >= rawEnd) continue;
-      const rawText = info.raw.slice(rawStart, rawEnd);
-      const speech = markdownToSpeech(rawText);
-      if (!speech) continue;
-      const pieces = splitSentences(speech);
-      if (!pieces.length) continue;
-      // One rendered sentence normally maps to one speech piece. If the
-      // tokenizer splits it further, each piece highlights the same Range.
-      const range = rangeFromOffsets(info, rawStart, rawEnd);
-      const words = wordRanges(info, rawStart, rawEnd);
-      for (const text of pieces) {
-        const unit = {
-          block, text, index: sentences.length, start,
-          rawStart, rawEnd, range, wordRanges: words,
-        };
-        units.push(unit);
-        blockUnits.push(unit);
-        sentences.push(text);
-      }
+      const text = markdownToSpeech(info.raw.slice(rawStart, rawEnd));
+      if (!text) continue;
+      const unit = {
+        block, text, index: sentences.length, start,
+        rawStart, rawEnd,
+        range: rangeFromOffsets(info, rawStart, rawEnd),
+        wordRanges: wordRanges(info, rawStart, rawEnd),
+      };
+      units.push(unit);
+      blockUnits.push(unit);
+      sentences.push(text);
     }
     if (blockUnits.length) {
       unitsByBlock.set(block, blockUnits);
@@ -187,7 +206,7 @@ export function planForLatestAssistant({ promptFirst = true } = {}) {
   const assistants = [...document.querySelectorAll('.lh-transcript-column [class*="is-assistant"]')]
     .filter((element) => visible(element));
   const wrapper = assistants[assistants.length - 1] ?? document;
-  return buildReadingPlan({ scope: wrapper, promptFirst, includePrompts: true });
+  return buildReadingPlan({ scope: wrapper, promptFirst, includePrompts: true, promptLimit: 1 });
 }
 
 /** Caret point -> block raw offset. */
@@ -217,9 +236,19 @@ export function planAtOffset(plan, block, offset) {
   const info = plan.rawByBlock.get(block);
   const start = wordStart(info, offset);
   if (start == null) return { plan, index: plan.indexByBlock.get(block) ?? 0 };
-  const unitIndex = plan.units.findIndex((unit) =>
+  let unitIndex = plan.units.findIndex((unit) =>
     unit.block === block && start >= unit.rawStart && start < unit.rawEnd);
-  if (unitIndex < 0) return { plan, index: plan.indexByBlock.get(block) ?? 0 };
+  if (unitIndex < 0) {
+    // Clicking the space after a sentence, or the end of the block, must
+    // advance to the next unit (or stay on the last one), never jump back to
+    // the block's first sentence.
+    const blockUnits = plan.units.filter((unit) => unit.block === block);
+    const next = blockUnits.find((unit) => unit.rawStart >= start);
+    const previous = blockUnits.filter((unit) => unit.rawEnd <= start).at(-1);
+    const chosen = next ?? previous ?? blockUnits[0];
+    if (!chosen) return { plan, index: plan.indexByBlock.get(block) ?? 0 };
+    unitIndex = chosen.index;
+  }
   const unit = plan.units[unitIndex];
   if (start <= unit.rawStart) return { plan, index: unitIndex };
   const rawText = info.raw.slice(start, unit.rawEnd);

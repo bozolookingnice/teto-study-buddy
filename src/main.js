@@ -1,14 +1,13 @@
 /** Teto Study Buddy — LearnHarness frontend entry. */
 
 import {
-  DEFAULT_SETTINGS, loadSettings, saveSettings, listAssets,
+  DEFAULT_SETTINGS, loadSettings, saveSettings, listAssets, putAsset,
 } from "./reader/assets.js";
 import { findCharacter, loadCatalog, pluginAssetUrl } from "./reader/catalog.js";
 import { AudioEngine } from "./reader/audio.js";
 import { Narrator } from "./reader/narrator.js";
 import { Stage2D } from "./reader/stage2d.js";
 import { Stage3DAdapter } from "./reader/stage3dadapter.js";
-import { mountReader } from "./reader/ui.js";
 import { open3DDialog, openAssetsDialog, openVoiceDialog } from "./reader/dialogs.js";
 import { markdownToSpeech, selectPassages, splitSentences } from "./reader/extract.js";
 import { InlineReader, visibleLessonBlocks } from "./inline-reader.js";
@@ -102,6 +101,16 @@ function base64ToBlob(base64, mime) {
   return new Blob([bytes], { type: mime || "audio/mpeg" });
 }
 
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
+}
+
 
 
 class App {
@@ -117,8 +126,6 @@ class App {
     this.audio = null;
     this.mode = "latest";
     this.lastView = null;
-    this.surfaceHandle = null;
-    this.readerRefresh = null;
     this.narratorListeners = new Set();
     this.inlineListener = null;
     this.inlineReader = new InlineReader(this);
@@ -134,13 +141,14 @@ class App {
     this.basePlanChatId = "";
     this.planDirty = true;
     this.promptOffset = 0;
-    this.lastSignature = "";
     this.runComplete = false;
     this.lessonClick = null;
     this.unlockAudio = null;
     this.autoReadTimer = null;
     this.autoReadSignature = "";
     this.lastQuestionPrompt = "";
+    this.manualRun = false;
+    this.seenPrompts = new Set();
     this.lastAutoReadAt = 0;
     this.pendingAutoRead = "";
     this.questionObserver = null;
@@ -214,8 +222,6 @@ class App {
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
-    this.surfaceHandle?.dispose?.();
-    this.surfaceHandle = null;
     this.floatingHead?.dispose();
     this.floatingHead = null;
     if (this.lessonClick) document.removeEventListener("pointerup", this.lessonClick, true);
@@ -248,13 +254,13 @@ class App {
       }
       if (this.activationSignal.aborted || this.disposed) return;
       this.pack = await this.loadPack(this.character.id);
+      void this.restoreActiveModel();
       this.progress = await Progress.load(this.ctx);
       try { await this.refreshVoiceState(); } catch (error) { console.warn("Teto Study Buddy: voice config unavailable.", error); }
       if (this.activationSignal.aborted || this.disposed) return;
       this.bindLessonClick();
       void this.mountFloatingHead();
       if (!this.pack?.vrm) void this.repairBuiltInModel();
-      this.readerRefresh?.();
     } catch (error) {
       console.error("Teto Study Buddy: could not load local data.", error);
     }
@@ -315,6 +321,8 @@ class App {
     if (!event || (event.type !== "turn-settled" && event.type !== "record-changed")) return;
     this.planDirty = true;
     if (this.settings.autoRead === false) return;
+    if (event.type === "turn-settled") this.manualRun = false;
+    else if (this.manualRun) return;
     const chatId = event.chatId || this.currentChatId();
     if (!chatId) return;
     const current = this.currentChatId();
@@ -358,6 +366,9 @@ class App {
 
   onQuestionMutation() {
     if (this.settings.autoRead === false || !this.audio?.running) return;
+    // A manual click should finish where the learner put it. New prompts are
+    // picked up by the next settled turn, not by whatever scrolls into view.
+    if (this.manualRun) return;
     // Teto's own XP/speaking DOM updates also mutate `body`; don't let those
     // turn into a replay while she is speaking or just after she finishes.
     if (["playing", "loading", "paused", "clip"].includes(this.narrator?.state)) return;
@@ -368,8 +379,11 @@ class App {
       this.questionTimer = null;
       const prompt = this.currentQuestionPrompt();
       if (!prompt || prompt === this.lastQuestionPrompt) return;
+      const key = this.promptKey(prompt);
+      if (this.seenPrompts.has(key)) return;
       const chatId = this.currentChatId();
       if (!chatId) return;
+      this.seenPrompts.add(key);
       this.lastQuestionPrompt = prompt;
       this.scheduleAutoRead(chatId, 0);
     }, 250);
@@ -411,9 +425,13 @@ class App {
     return lines.join("\n").trim();
   }
 
+  textSignature(text) {
+    const sessionId = this.currentChatId() || "session";
+    return `${sessionId}|${String(text || "").length}|${String(text || "").slice(0, 140)}|${String(text || "").slice(-140)}`;
+  }
+
   async autoReadLatest(chatId = "") {
     if (this.settings.autoRead === false) return;
-    if (this.surfaceHandle) return;
     if (!this.audio?.running) {
       this.pendingAutoRead = chatId || this.currentChatId();
       return;
@@ -422,10 +440,14 @@ class App {
     if (current && chatId && current !== chatId) return;
     const text = this.latestPromptText();
     if (!text || text.length < 20) return;
-    this.lastQuestionPrompt = this.currentQuestionPrompt();
+    const visiblePrompt = this.currentQuestionPrompt();
+    // A prompt that was already present when this run started is not a new
+    // prompt just because Teto scrolled it into view at the end.
+    if (visiblePrompt && this.seenPrompts.has(this.promptKey(visiblePrompt))) return;
+    this.lastQuestionPrompt = visiblePrompt || this.lastQuestionPrompt;
     this.lastAutoReadAt = Date.now();
     const sessionId = chatId || current || "session";
-    const signature = `${sessionId}|${text.length}|${text.slice(0, 140)}|${text.slice(-140)}`;
+    const signature = this.textSignature(text);
     if (signature === this.autoReadSignature) return;
     this.autoReadSignature = signature;
     const view = { transcript: [{ id: `auto-${Date.now()}`, role: "assistant", parts: [{ type: "text", text }] }] };
@@ -461,7 +483,6 @@ class App {
     this.narrator.setSentences(next.sentences, { title: next.title });
     this.prefetchFrom(index);
     this.narrator.jump(index);
-    this.refreshReader();
     return true;
   }
 
@@ -487,7 +508,6 @@ class App {
     if (this.disposed || this.activationSignal.aborted) return;
     if (this.lessonClick) return;
     this.lessonClick = (event) => {
-      if (this.settings.inlineReader === false) return;
       if (event.button !== undefined && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
@@ -545,6 +565,10 @@ class App {
   async finishRun() {
     this.floatingHead?.setSpeaking(false);
     this.inlineReader.stopWords();
+    this.lastAutoReadAt = Date.now();
+    this.lastQuestionPrompt = this.questionPromptForReading()
+      || this.currentQuestionPrompt()
+      || this.lastQuestionPrompt;
     if (this.runComplete || !this.progress) return;
     this.runComplete = true;
     const result = this.progress.add(15);
@@ -593,10 +617,25 @@ class App {
     });
   }
 
+  planPromptText(plan) {
+    const unit = plan?.units?.find((item) => item.block?.closest?.(".mb-3.font-medium"));
+    return unit?.text?.trim() || "";
+  }
+
+  promptKey(text) {
+    return `${this.currentChatId()}|${String(text || "").trim()}`;
+  }
+
+  rememberPrompts(extra = "") {
+    for (const node of this.questionPromptNodes()) this.seenPrompts.add(this.promptKey(node.innerText.trim()));
+    if (extra) this.seenPrompts.add(this.promptKey(extra));
+  }
+
   async startInline(context, startIndex = null) {
     await this.ready;
     if (this.disposed || this.activationSignal.aborted) return;
     this.lastContext = context;
+    this.manualRun = !context.autoRead;
 
     // Inline reading is built from the rendered blocks themselves, so every
     // sentence has a block identity. No global text search is involved.
@@ -612,7 +651,18 @@ class App {
     this.readingPassages = plan;
     this.lastPassages = plan;
     this.promptOffset = 0;
-    if (!context.autoRead) this.lastQuestionPrompt = this.questionPromptForReading();
+    {
+      const latest = this.latestPromptText();
+      if (latest) this.autoReadSignature = this.textSignature(latest);
+    }
+    // Remember the prompt we are actually reading (and the prompt visible in
+    // the lesson) so the mutation observer cannot mistake Teto's own XP DOM
+    // update at the end of the run for a brand-new prompt and restart at 0.
+    this.lastQuestionPrompt = this.planPromptText(plan)
+      || this.questionPromptForReading()
+      || this.currentQuestionPrompt()
+      || this.lastQuestionPrompt;
+    this.rememberPrompts(this.lastQuestionPrompt);
 
     const top = visibleLessonBlocks()[0];
     const preferred = plan.indexByBlock.get(top) ?? 0;
@@ -649,70 +699,18 @@ class App {
     await this.narrator.start(start);
   }
 
-  async openFullReader() {
-    await this.ready;
-    if (!this.lastContext || !this.lastPassages) return;
-    if (this.inlineListener) this.clearNarratorListener(this.inlineListener);
-    this.floatingHead?.setSuppressed(true);
-    const passages = this.readingPassages
-      ? { ...this.readingPassages, sentences: [...this.narrator.sentences], title: this.narrator.title || this.readingPassages.title }
-      : this.lastPassages;
-    this.openReaderSurface(this.lastContext, passages, { autoStart: false });
-  }
-
   async runReader(context) {
     if (!context || context.surface !== "session") return;
     void this.audio?.unlock().catch(() => {});
     await this.ready;
     // Create/resume the AudioContext inside the click's user activation.
     void this.audio.ensure().catch(() => {});
-    if (this.settings.inlineReader !== false) {
-      await this.startInline(context);
-      return;
-    }
-    this.lastView = context.view;
-    const passages = selectPassages(context.view, this.mode);
-    this.lastPassages = passages;
-    this.sourcePassages = passages;
-    this.readingPassages = passages;
-    this.promptOffset = 0;
-    const signature = `${context.sessionId}|${this.mode}|${passages.sentences.join("\u0000")}`;
-    const changed = signature !== this.lastSignature;
-    const wasPlaying = this.narrator.state === "playing" || this.narrator.state === "paused";
-    this.lastSignature = signature;
-
-    if (changed || !wasPlaying) {
-      this.narrator.setSentences(passages.sentences, { title: passages.title });
-    }
-
-    this.floatingHead?.setSuppressed(true);
-    this.openReaderSurface(context, passages, { autoStart: changed || !wasPlaying });
+    await this.startInline(context);
   }
 
-  openReaderSurface(context, passages, { autoStart }) {
-    if (this.activationSignal.aborted) return;
-    this.surfaceHandle?.dispose?.();
-    this.surfaceHandle = null;
-    const props = {
-      title: "Teto Study Buddy — read aloud",
-      background: "opaque",
-      content: (container, signal) => mountReader(this, container, signal, {
-        view: context.view,
-        passages,
-        autoStart,
-      }),
-      onClose: () => {
-        this.surfaceHandle = null;
-        this.floatingHead?.setSuppressed(false);
-        if (this.inlineListener) this.setNarratorListener(this.inlineListener);
-      },
-    };
-    try {
-      this.surfaceHandle = this.ctx.ui.openSurface(context.surfaceTarget, props, { signal: this.activationSignal });
-    } catch (error) {
-      console.warn("Teto Study Buddy: explicit surface target failed, opening targetless.", error);
-      this.surfaceHandle = this.ctx.ui.openSurface(props, { signal: this.activationSignal });
-    }
+  openHaven() {
+    try { this.ctx.app.openView("haven"); }
+    catch (error) { console.warn("Teto Study Buddy: could not open Chibi Haven.", error); }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -787,7 +785,6 @@ class App {
     this.floatingHead = null;
     this.headPromise = null;
     void this.mountFloatingHead();
-    this.readerRefresh?.();
     return this.character;
   }
 
@@ -797,7 +794,6 @@ class App {
     this.floatingHead = null;
     this.headPromise = null;
     void this.mountFloatingHead();
-    this.readerRefresh?.();
     return this.pack;
   }
 
@@ -850,8 +846,6 @@ class App {
     return stage;
   }
 
-  setReaderRefresh(fn) { this.readerRefresh = fn; }
-  refreshReader() { this.readerRefresh?.(); }
   setNarratorListener(fn) {
     if (typeof fn === "function") this.narratorListeners.add(fn);
     return () => this.clearNarratorListener(fn);
@@ -895,11 +889,138 @@ class App {
 
   /* ---------------------------------------------------------------- views */
 
+  async restoreActiveModel() {
+    const wanted = this.settings.havenActiveModel;
+    if (!wanted) return;
+    try {
+      const models = await this.loadHavenModels();
+      const record = models.find((item) => item.name === wanted);
+      if (record && !this.disposed) {
+        this.pack.activeModel = record;
+        this.floatingHead?.dispose();
+        this.floatingHead = null;
+        this.headPromise = null;
+        void this.mountFloatingHead();
+      }
+    } catch (error) {
+      console.warn("Teto: could not restore the companion model.", error);
+    }
+  }
+
+  async setCompanionModel(record) {
+    if (!record?.blob) return;
+    this.pack.activeModel = record;
+    this.settings.havenActiveModel = record.name;
+    await this.saveSettings();
+    this.floatingHead?.dispose();
+    this.floatingHead = null;
+    this.headPromise = null;
+    void this.mountFloatingHead();
+  }
+
+  async loadHavenModels() {
+    const models = [];
+    const seen = new Set();
+    const add = (record, type, name) => {
+      if (!record?.blob) return;
+      const key = `${name}|${record.size || record.blob.size}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      models.push({ name: name || "Companion", blob: record.blob, type, size: record.blob.size });
+    };
+    if (this.pack?.vrm?.blob) {
+      add(this.pack.vrm, "vrm", this.pack.vrm.builtin ? "Teto" : (this.pack.vrm.name || "Teto"));
+    }
+    if (this.pack?.model?.blob) {
+      add(this.pack.model, "glb", this.pack.model.name || "Companion");
+    }
+    try {
+      const records = await listAssets(this.character.id);
+      for (const record of records.filter((item) => item.kind === "haven")) {
+        add(record, /\.vrm$/i.test(record.name || "") ? "vrm" : "glb", record.name || "Companion");
+      }
+    } catch { /* backend copy may still work */ }
+    try {
+      const saved = await this.ctx.call("haven.list");
+      for (const item of Array.isArray(saved) ? saved : []) {
+        try {
+          const parts = [];
+          const chunk = 512_000;
+          for (let offset = 0; offset < item.size; offset += chunk) {
+            const data = await this.ctx.call("haven.readChunk", {
+              name: item.name, offset, length: Math.min(chunk, item.size - offset),
+            });
+            parts.push(base64ToBlob(data.dataBase64, item.mime));
+          }
+          const blob = new Blob(parts, { type: item.mime || "model/gltf-binary" });
+          add({ blob }, /\.vrm$/i.test(item.name) ? "vrm" : "glb", item.name.replace(/\.(vrm|glb)$/i, ""));
+        } catch (error) {
+          console.warn("Teto: could not restore a haven model.", item.name, error);
+        }
+      }
+    } catch { /* no saved models yet */ }
+    return models;
+  }
+
+  async importHavenModel(file) {
+    if (!file) throw new Error("Choose a .vrm or .glb file.");
+    if (!/\.(vrm|glb)$/i.test(file.name)) throw new Error("Use a .vrm or .glb file.");
+    if (file.size > 80 * 1024 * 1024) throw new Error("Model is larger than 80 MB.");
+    const record = {
+      name: file.name.replace(/\.(vrm|glb)$/i, ""),
+      blob: file,
+      type: /\.vrm$/i.test(file.name) ? "vrm" : "glb",
+    };
+    // Add it to the haven immediately. Persisting a 20 MB model over IPC can
+    // take a few seconds; that must not block the model from appearing.
+    void (async () => {
+      try {
+        const upload = await this.ctx.call("haven.begin", { name: file.name, size: file.size });
+        const chunk = 512_000;
+        for (let offset = 0, index = 0; offset < file.size; offset += chunk, index += 1) {
+          const dataBase64 = await blobToBase64(file.slice(offset, offset + chunk));
+          await this.ctx.call("haven.chunk", { id: upload.id, index, dataBase64 });
+        }
+        await this.ctx.call("haven.commit", { id: upload.id });
+        return;
+      } catch (error) {
+        console.warn("Teto: haven model is using browser-only storage.", error);
+      }
+      try { await putAsset(this.character.id, "haven", file, { name: file.name }); }
+      catch { /* the scene copy is still usable for this session */ }
+    })();
+    return record;
+  }
+
+  async mountHaven(container, signal) {
+    await this.ready;
+    if (signal.aborted) return () => {};
+    const models = await this.loadHavenModels();
+    if (signal.aborted) return () => {};
+    const module = await import(this.pluginAssetUrl("haven.js"));
+    if (signal.aborted) return () => {};
+    const dispose = module.mountHaven(container, {
+      models,
+      accent: this.character.color || "#e05a6b",
+      onImport: (file) => this.importHavenModel(file),
+      onUse: (record) => this.setCompanionModel(record),
+      onNotice: (message) => console.warn("Chibi Haven:", message),
+    });
+    const abort = () => { try { dispose(); } catch { /* already gone */ } };
+    signal.addEventListener("abort", abort, { once: true });
+    return abort;
+  }
+
   registerView() {
     this.ctx.registerView({
       id: "home",
       name: "Teto Study Buddy",
       mount: (container, signal) => this.mountHome(container, signal),
+    });
+    this.ctx.registerView({
+      id: "haven",
+      name: "Chibi Haven",
+      mount: (container, signal) => this.mountHaven(container, signal),
     });
   }
 
@@ -912,11 +1033,13 @@ class App {
         <div class="teto-home__hero-copy">
           <div class="teto-home__eyebrow">LearnHarness companion</div>
           <h1>Study with your Teto.</h1>
+          <button type="button" class="teto-btn" data-act="haven">Open Chibi Haven</button>
         </div>
         <div class="teto-home__hero-stage" data-role="stage"></div>
       </div>
       <p class="teto-home__legal">Personal use only. Teto’s character rights belong to their respective holders. The built-in VRM is CC-BY-SA 4.0 by Fahmi4869; see THIRD-PARTY.md. Do not redistribute the RVC model or voicebank.</p>`;
 
+    root.querySelector('[data-act="haven"]')?.addEventListener("click", () => this.openHaven());
     const stageHost = root.querySelector('[data-role="stage"]');
     const stage = this.createStage(stageHost);
     stage.setSpeaking(false);
@@ -979,9 +1102,7 @@ class App {
           <h3 class="teto-settings__heading">Reading</h3>
           <div class="teto-settings__checks">
             <label><input type="checkbox" data-role="auto"> Read each new prompt automatically (including probes)</label>
-            <label><input type="checkbox" data-role="inline"> Read inline in the lesson and highlight the text</label>
             <label><input type="checkbox" data-role="scroll"> Auto-scroll the highlighted sentence</label>
-            <label><input type="checkbox" data-role="text"> Show the lesson text panel in the full reader</label>
           </div>
           <p class="teto-field__hint">Shortcuts: Alt+P pause / resume, Alt+K / Alt+J previous / next sentence, Alt+H / Alt+L back / forward three words, Alt+R replay. Customize them in Settings → Keyboard shortcuts.</p>
         </section>
@@ -989,7 +1110,7 @@ class App {
         <section class="teto-settings__section">
           <h3 class="teto-settings__heading">Character</h3>
           <div class="teto-settings__checks">
-            <label><input type="checkbox" data-role="3d"> Use the 3D model in the reader when one is installed</label>
+            <label><input type="checkbox" data-role="3d"> Show the 3D companion when one is installed</label>
             <label><input type="checkbox" data-role="clips"> Play Japanese reaction clips</label>
           </div>
           <div class="teto-settings__actions">
@@ -1033,14 +1154,12 @@ class App {
       const voiceButton = $('[data-act="voice"]');
       const checks = {
         autoRead: $('[data-role="auto"]'),
-        inlineReader: $('[data-role="inline"]'),
         autoScroll: $('[data-role="scroll"]'),
-        showText: $('[data-role="text"]'),
         use3d: $('[data-role="3d"]'),
         useClips: $('[data-role="clips"]'),
       };
       for (const [key, box] of Object.entries(checks)) {
-        box.checked = key === "inlineReader" || key === "autoRead" ? this.settings[key] !== false : Boolean(this.settings[key]);
+        box.checked = key === "autoRead" ? this.settings[key] !== false : Boolean(this.settings[key]);
       }
       const status = $('[data-role="status"]');
       let statusTimer = 0;
@@ -1093,7 +1212,6 @@ class App {
         this.settings.cloneUrl = cloneUrl.value.trim();
         for (const [key, box] of Object.entries(checks)) this.settings[key] = box.checked;
         await this.saveSettings();
-        this.refreshReader();
         say("Saved.", 1800);
       };
 

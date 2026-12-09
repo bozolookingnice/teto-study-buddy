@@ -14,7 +14,7 @@ const ASSETS = "assets";
 const META = "meta";
 
 export const ASSET_KINDS = [
-  "idle", "talk", "happy", "think", "icon", "mouth", "model",
+  "idle", "talk", "happy", "think", "icon", "mouth", "model", "vrm", "haven",
   "clip:start", "clip:praise", "clip:think", "clip:end", "clip:error",
 ];
 
@@ -158,15 +158,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   rvcUrl: "http://127.0.0.1:5052",
   fishModel: FISH_DEFAULT_MODEL,
   fishVoiceId: FISH_DEFAULT_VOICE,
-  showText: true,
   useClips: true,
   reduceMotion: false,
   mouthSync: true,
   autoScroll: true,
   use3d: true,
   showHead: true,
-  inlineReader: true,
   autoRead: true,
+  havenActiveModel: "",
 });
 
 /**

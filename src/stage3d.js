@@ -126,11 +126,13 @@ export function createStage3D(canvas, { modelUrl, onError, onReady } = {}) {
     modelRoot.position.z -= scaledCenter.z;
     modelRoot.position.y -= box.min.y;
 
-    baseYaw = Math.atan2(scaledCenter.x - camera.position.x, scaledCenter.z - camera.position.z);
+    // glTF assets face +Z by convention; the camera is in front at +Z.
+    // Subtracting the camera here rotated generic models 180° away from it.
+    baseYaw = Math.atan2(camera.position.x - scaledCenter.x, camera.position.z - scaledCenter.z);
     modelRoot.rotation.y = baseYaw;
 
     mouth = findMouth(modelRoot);
-    mixer = new THREE.AnimationMixer(modelRoot);
+    mixer = gltf.animations?.length ? new THREE.AnimationMixer(modelRoot) : null;
     if (gltf.animations && gltf.animations.length) {
       const idleClip = findClip(gltf.animations, /idle|stand|breath|wait/i) ?? gltf.animations[0];
       const talkClip = findClip(gltf.animations, /talk|speak|voice|mouth/i) ?? idleClip;

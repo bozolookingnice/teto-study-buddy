@@ -62,6 +62,19 @@ test("backend clone path, reference storage and cache", async () => {
     assert.ok(handlers.has("tts"));
     assert.ok(handlers.has("voiceRef.save"));
 
+    const begin = await handlers.get("haven.begin")({ name: "companion.glb", size: 6 });
+    await handlers.get("haven.chunk")({ id: begin.id, index: 0, dataBase64: Buffer.from("abc").toString("base64") });
+    await handlers.get("haven.chunk")({ id: begin.id, index: 1, dataBase64: Buffer.from("def").toString("base64") });
+    const committed = await handlers.get("haven.commit")({ id: begin.id });
+    assert.equal(committed.name, "companion.glb");
+    assert.equal(committed.size, 6);
+    const listed = await handlers.get("haven.list")();
+    assert.ok(listed.some((item) => item.name === "companion.glb" && item.size === 6));
+    const chunk = await handlers.get("haven.readChunk")({ name: "companion.glb", offset: 3, length: 3 });
+    assert.equal(Buffer.from(chunk.dataBase64, "base64").toString(), "def");
+    await handlers.get("haven.delete")({ name: "companion.glb" });
+    assert.ok(!(await handlers.get("haven.list")()).some((item) => item.name === "companion.glb"));
+
     const saved = await handlers.get("voiceRef.save")({
       characterId: "special-week",
       filename: "ref.wav",

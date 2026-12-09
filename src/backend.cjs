@@ -427,8 +427,123 @@ exports.activate = async function activate(ctx) {
   const cacheDir = path.join(dataDir, "cache");
   const voicesDir = path.join(dataDir, "voices");
   const voicesFile = path.join(dataDir, "voices.json");
+  const havenDir = path.join(dataDir, "haven");
   await fsp.mkdir(cacheDir, { recursive: true });
   await fsp.mkdir(voicesDir, { recursive: true });
+  await fsp.mkdir(havenDir, { recursive: true });
+
+  const havenName = (value) => {
+    const base = path.basename(String(value || "")).replace(/[^A-Za-z0-9._ -]/g, "_").trim();
+    const match = /\.(vrm|glb)$/i.exec(base);
+    if (!match) throw new Error("Haven models must be .vrm or .glb files.");
+    const stem = base.slice(0, base.length - match[0].length).trim().slice(0, 100) || "companion";
+    return `${stem}${match[0].toLowerCase()}`;
+  };
+  const havenMime = () => "model/gltf-binary";
+  const havenTmp = path.join(havenDir, ".tmp");
+  await fsp.mkdir(havenTmp, { recursive: true });
+  await Promise.all((await fsp.readdir(havenTmp).catch(() => []))
+    .map((name) => fsp.rm(path.join(havenTmp, name), { recursive: true, force: true })));
+  const uploads = new Map();
+
+  ctx.handle("haven.list", async () => {
+    abortIfNeeded(ctx.signal);
+    const entries = await fsp.readdir(havenDir).catch(() => []);
+    const result = [];
+    for (const name of entries) {
+      if (!/\.(vrm|glb)$/i.test(name)) continue;
+      const file = path.join(havenDir, name);
+      if (!inside(havenDir, file)) continue;
+      const info = await fsp.stat(file).catch(() => null);
+      if (info?.isFile()) result.push({ name, size: info.size, mime: havenMime(name) });
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name));
+  });
+
+  ctx.handle("haven.begin", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const name = havenName(input && input.name);
+    const size = Number(input && input.size);
+    if (!Number.isFinite(size) || size <= 0) throw new Error("The model file is empty.");
+    if (size > 80 * 1024 * 1024) throw new Error("Model is larger than 80 MB.");
+    const id = crypto.randomBytes(12).toString("hex");
+    const directory = path.join(havenTmp, id);
+    await fsp.mkdir(directory, { recursive: true, mode: 0o700 });
+    uploads.set(id, { name, size, directory });
+    return { id, name, size };
+  });
+
+  ctx.handle("haven.chunk", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const upload = uploads.get(String(input && input.id));
+    if (!upload) throw new Error("That model upload has expired.");
+    const index = Number(input && input.index);
+    if (!Number.isInteger(index) || index < 0 || index > 4096) throw new Error("Invalid chunk index.");
+    const bytes = Buffer.from(normalizeBase64(input && input.dataBase64), "base64");
+    if (!bytes.length || bytes.length > 1 * 1024 * 1024) throw new Error("Invalid model chunk size.");
+    const file = path.join(upload.directory, String(index).padStart(5, "0"));
+    if (!inside(upload.directory, file)) throw new Error("Invalid model chunk path.");
+    await fsp.writeFile(file, bytes, { mode: 0o600 });
+    return { ok: true, index };
+  });
+
+  ctx.handle("haven.commit", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const id = String(input && input.id);
+    const upload = uploads.get(id);
+    if (!upload) throw new Error("That model upload has expired.");
+    const parts = (await fsp.readdir(upload.directory)).filter((name) => /^\d{5}$/.test(name)).sort();
+    if (!parts.length) throw new Error("The model upload is empty.");
+    const target = path.join(havenDir, upload.name);
+    if (!inside(havenDir, target)) throw new Error("Invalid haven path.");
+    const temp = path.join(havenDir, `.${id}.commit`);
+    const handle = await fsp.open(temp, "w", 0o600);
+    let total = 0;
+    try {
+      for (const part of parts) {
+        const data = await fsp.readFile(path.join(upload.directory, part));
+        total += data.length;
+        if (total > upload.size + 1) throw new Error("Model upload exceeded the declared size.");
+        await handle.write(data);
+      }
+    } finally {
+      await handle.close();
+    }
+    if (total !== upload.size) {
+      await fsp.rm(temp, { force: true });
+      throw new Error("Model upload was incomplete.");
+    }
+    await fsp.rename(temp, target);
+    await fsp.rm(upload.directory, { recursive: true, force: true });
+    uploads.delete(id);
+    return { name: upload.name, size: total, mime: havenMime() };
+  });
+
+  ctx.handle("haven.readChunk", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const name = havenName(input && input.name);
+    const file = path.join(havenDir, name);
+    if (!inside(havenDir, file)) throw new Error("Invalid haven path.");
+    const info = await fsp.stat(file);
+    const offset = Math.max(0, Math.min(Number(input && input.offset) || 0, info.size));
+    const length = Math.max(0, Math.min(Number(input && input.length) || 0, 1 * 1024 * 1024, info.size - offset));
+    const handle = await fsp.open(file, "r");
+    try {
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, offset);
+      return { name, offset, length, dataBase64: buffer.toString("base64") };
+    } finally {
+      await handle.close();
+    }
+  });
+
+  ctx.handle("haven.delete", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const name = havenName(input && input.name);
+    const file = path.join(havenDir, name);
+    if (inside(havenDir, file)) await fsp.rm(file, { force: true });
+    return { ok: true };
+  });
 
   // Progression lives in the plugin's stable data directory, not browser
   // IndexedDB: LearnHarness serves each launch from a new random port, so the

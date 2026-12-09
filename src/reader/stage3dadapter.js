@@ -38,6 +38,14 @@ export class Stage3DAdapter {
     this.pack = pack;
     this.root.style.setProperty("--teto-accent", character.color || "#f4a6b8");
     this.nameEl.textContent = character.name || "";
+    const active = pack?.activeModel ?? null;
+    if (active?.blob) {
+      if (this.modelRecord?.key === active.key || this.modelRecord?.name === active.name) return;
+      this.modelRecord = active;
+      if (active.type === "vrm") await this.loadVrm(active);
+      else await this.load(active);
+      return;
+    }
     const vrm = pack?.vrm ?? null;
     if (vrm?.blob) {
       if (this.modelRecord?.key === vrm.key) return;
