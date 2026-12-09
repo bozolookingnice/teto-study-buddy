@@ -1,5 +1,5 @@
 /**
- * Companion Grove — a small 3D home for imported rigged companions.
+ * Chibi Haven — a small 3D home for imported rigged companions.
  *
  * Models are loaded directly from the user's files (VRM or GLB). Each one gets
  * a cottage, wanders between its door and the village square, and can be
@@ -112,53 +112,156 @@ function normalizeModel(object, targetHeight) {
   return scale;
 }
 
-export function mountGrove(container, { models = [], accent = "#e05a6b", onImport, onUse, onNotice } = {}) {
+export function mountHaven(container, { models = [], game = null, accent = "#e05a6b", onImport, onUse, onSave, onNotice } = {}) {
   const shell = document.createElement("div");
-  shell.className = "teto-grove";
-  shell.style.setProperty("--grove-accent", accent);
+  shell.className = "teto-haven";
+  shell.style.setProperty("--haven-accent", accent);
   shell.innerHTML = `
-    <header class="teto-grove__bar">
+    <header class="teto-haven__bar">
       <div>
-        <div class="teto-grove__eyebrow">A little home for your companions</div>
-        <h1 class="teto-grove__title">Companion Grove</h1>
+        <div class="teto-haven__eyebrow">A little home for your companions</div>
+        <h1 class="teto-haven__title">Chibi Haven</h1>
       </div>
-      <div class="teto-grove__tools">
-        <span class="teto-grove__count" data-role="count"></span>
+      <div class="teto-haven__tools">
+        <span class="teto-haven__wallet" data-role="wallet" title="Page Petals earned by studying">✿ 0</span>
+        <span class="teto-haven__count" data-role="count"></span>
+        <button type="button" class="teto-btn teto-btn--ghost" data-act="shop">Shop</button>
         <button type="button" class="teto-btn teto-btn--primary" data-act="add">Add model</button>
       </div>
     </header>
-    <div class="teto-grove__world">
-      <canvas class="teto-grove__canvas"></canvas>
-      <div class="teto-grove__hint">Drag to look around · Scroll to zoom · Click a companion</div>
-      <div class="teto-grove__selected" data-role="selected" hidden>
-        <div class="teto-grove__selected-name" data-role="name"></div>
-        <div class="teto-grove__selected-actions">
+    <div class="teto-haven__world">
+      <canvas class="teto-haven__canvas"></canvas>
+      <div class="teto-haven__hint">Drag to look around · Scroll to zoom · Click a companion</div>
+      <div class="teto-haven__selected" data-role="selected" hidden>
+        <div class="teto-haven__selected-name" data-role="name"></div>
+        <div class="teto-haven__selected-actions">
           <button type="button" data-act="call">Call</button>
           <button type="button" data-act="play">Play</button>
           <button type="button" data-act="nap">Go home</button>
           <button type="button" data-act="use">Use in lesson</button>
         </div>
       </div>
-      <div class="teto-grove__status" data-role="status" role="status" aria-live="polite"></div>
+      <div class="teto-haven__status" data-role="status" role="status" aria-live="polite"></div>
     </div>
-    <footer class="teto-grove__footer">
-      <div class="teto-grove__roster" data-role="roster"></div>
-      <label class="teto-grove__upload">
+    <footer class="teto-haven__footer">
+      <div class="teto-haven__roster" data-role="roster"></div>
+      <label class="teto-haven__upload">
         <input type="file" accept=".vrm,.glb,model/gltf-binary" hidden>
         <span>+ VRM / GLB</span>
       </label>
-    </footer>`;
+    </footer>
+    <div class="teto-haven__shop" data-role="shop" hidden>
+      <div class="teto-haven__shop-head">
+        <strong>Page Petal Shop</strong>
+        <button type="button" data-act="close-shop" aria-label="Close shop">×</button>
+      </div>
+      <div class="teto-haven__shop-grid" data-role="shop-grid"></div>
+    </div>
+    <div class="teto-haven__care" data-role="care" hidden></div>`;
   container.append(shell);
 
   const canvas = shell.querySelector("canvas");
   const countEl = shell.querySelector('[data-role="count"]');
+  const walletEl = shell.querySelector('[data-role="wallet"]');
   const statusEl = shell.querySelector('[data-role="status"]');
   const rosterEl = shell.querySelector('[data-role="roster"]');
   const selectedEl = shell.querySelector('[data-role="selected"]');
   const selectedName = shell.querySelector('[data-role="name"]');
   const fileInput = shell.querySelector('input[type="file"]');
+  const shopEl = shell.querySelector('[data-role="shop"]');
+  const shopGrid = shell.querySelector('[data-role="shop-grid"]');
+  const careEl = shell.querySelector('[data-role="care"]');
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const ITEMS = [
+    ["Berry Cushion", 25, "Furniture", "comfort"], ["Tiny Bookshelf", 45, "Furniture", "comfort"],
+    ["Cedar Nap Bed", 60, "Furniture", "comfort"], ["Tea Table", 40, "Furniture", "comfort"],
+    ["Window Plant Shelf", 50, "Furniture", "comfort"], ["Red Ribbon", 20, "Clothing", "ribbon"],
+    ["Cozy Cardigan", 35, "Clothing", "cardigan"], ["Garden Boots", 30, "Clothing", "boots"],
+    ["Round Glasses", 40, "Clothing", "glasses"], ["Warm Baguette", 8, "Food", "food"],
+    ["Strawberry Milk", 10, "Food", "food"], ["Honey Apple", 12, "Food", "food"],
+    ["Yarn Ball", 18, "Toy", "play"], ["Paper Kite", 28, "Toy", "play"],
+    ["Music Box", 45, "Toy", "play"], ["Flower Box", 15, "Decor", "decor"],
+    ["Door Wreath", 22, "Decor", "decor"], ["String Lights", 30, "Decor", "decor"],
+  ];
+
+  function petals() { return game ? game.wallet : 0; }
+  function renderWallet() {
+    if (walletEl) walletEl.textContent = `✿ ${petals()}`;
+  }
+  function save() { void onSave?.(); }
+
+  function renderShop() {
+    shopGrid.replaceChildren();
+    for (let index = 0; index < ITEMS.length; index += 1) {
+      const [name, price, category, kind] = ITEMS[index];
+      const card = document.createElement("div");
+      card.className = "teto-haven__shop-card";
+      const owned = game ? game.inventory(index) : 0;
+      card.innerHTML = `<span class="teto-haven__shop-kind">${category}</span><strong>${name}</strong><span class="teto-haven__shop-price">✿ ${price}</span><span class="teto-haven__shop-owned">${owned ? `${owned} owned` : kind === "food" ? "Snack" : "Not owned"}</span>`;
+      const buy = document.createElement("button");
+      buy.type = "button";
+      buy.textContent = game && petals() >= price ? "Buy" : "Need petals";
+      buy.disabled = !game || petals() < price;
+      buy.addEventListener("click", () => {
+        if (!game || !game.buy(index)) return;
+        renderWallet();
+        renderShop();
+        save();
+      });
+      card.append(buy);
+      shopGrid.append(card);
+    }
+  }
+
+  function renderCare() {
+    if (!selected || !game) { careEl.hidden = true; return; }
+    const id = selected.index;
+    careEl.hidden = false;
+    const need = (label, value) => `<div class="teto-haven__need"><span>${label}</span><i><b style="width:${Math.max(0, Math.min(100, value))}%"></b></i><em>${Math.round(value)}</em></div>`;
+    careEl.innerHTML = `
+      <div class="teto-haven__care-head"><strong>${selected.name}</strong><button type="button" data-act="close-care" aria-label="Close care">×</button></div>
+      ${need("Energy", game.energy(id))}
+      ${need("Fullness", game.fullness(id))}
+      ${need("Social", game.social(id))}
+      ${need("Mood", game.mood(id))}
+      <div class="teto-haven__care-actions">
+        <button type="button" data-care="call">Call</button>
+        <button type="button" data-care="talk">Talk</button>
+        <button type="button" data-care="play">Play</button>
+        <button type="button" data-care="nap">Nap</button>
+        <button type="button" data-care="feed">Feed</button>
+      </div>`;
+    careEl.querySelector('[data-act="close-care"]').addEventListener("click", () => { careEl.hidden = true; });
+    for (const button of careEl.querySelectorAll("[data-care]")) {
+      button.addEventListener("click", () => {
+        const action = { call: 0, play: 1, nap: 2, feed: 3, talk: 4 }[button.dataset.care];
+        let item = -1;
+        if (action === 3) {
+          item = [9, 10, 11].find((candidate) => game.inventory(candidate) > 0) ?? -1;
+          if (item < 0) { setStatus("Buy a snack in the shop first."); return; }
+        }
+        if (!game.interact(id, action, item)) { setStatus("That action is not available yet."); return; }
+        renderCare();
+        save();
+      });
+    }
+  }
+
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  } catch (error) {
+    // A blocklisted GPU must not turn the whole plugin view into an error page.
+    shell.classList.add("teto-haven--no-webgl");
+    shell.querySelector(".teto-haven__world")?.replaceChildren();
+    const message = document.createElement("div");
+    message.className = "teto-haven__webgl-error";
+    message.innerHTML = "<strong>3D is unavailable in this window.</strong><p>WebGL could not start. Relaunch LearnHarness with software WebGL, or enable hardware acceleration.</p>";
+    shell.querySelector(".teto-haven__world")?.append(message);
+    onNotice?.(error instanceof Error ? error.message : "WebGL unavailable");
+    return () => shell.remove();
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
@@ -283,7 +386,7 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
     for (const character of characters) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "teto-grove__chip";
+      button.className = "teto-haven__chip";
       button.textContent = character.name;
       button.classList.toggle("is-selected", selected === character);
       button.addEventListener("click", () => select(character));
@@ -295,6 +398,7 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
     selected = character;
     selectedEl.hidden = !character;
     selectedName.textContent = character?.name ?? "";
+    renderCare();
     updateRoster();
     if (character) {
       const home = character.home.position;
@@ -305,25 +409,34 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
 
   function play(character) {
     if (!character) return;
+    if (game && Number.isInteger(character.index)) game.interact(character.index, 1, -1);
     character.jump = 1;
     character.idle = 2.4;
     character.target.copy(character.group.position);
     setStatus(`${character.name} is playing.`);
+    save();
+    renderCare();
   }
 
   function call(character) {
     if (!character) return;
+    if (game && Number.isInteger(character.index)) game.interact(character.index, 0, -1);
     character.target.set(0, 0, 2.2);
     character.idle = 0;
     setStatus(`${character.name} is coming to the square.`);
+    save();
+    renderCare();
   }
 
   function nap(character) {
     if (!character) return;
+    if (game && Number.isInteger(character.index)) game.interact(character.index, 2, -1);
     character.target.copy(character.home.position);
     character.target.z += 1.1;
     character.idle = 0;
     setStatus(`${character.name} is heading home.`);
+    save();
+    renderCare();
   }
 
   function makePlaceholder(name, color) {
@@ -384,6 +497,7 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
     const character = {
       name: record.name,
       record,
+      index,
       group,
       modelRoot,
       mixer,
@@ -413,13 +527,13 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
         try {
           attach(record, gltf, type);
         } catch (error) {
-          console.warn("Companion Grove: model could not be attached.", error);
+          console.warn("Chibi Haven: model could not be attached.", error);
           addPlaceholderRecord(record);
         }
         resolve();
       }, undefined, (error) => {
         if (!disposed) {
-          console.warn("Companion Grove: model could not load.", error);
+          console.warn("Chibi Haven: model could not load.", error);
           addPlaceholderRecord(record);
           setStatus(`${record.name} could not be loaded; a placeholder is keeping its cottage.`);
         }
@@ -437,7 +551,7 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
     home.position.copy(group.position);
     scene.add(home);
     const character = {
-      name: record.name, record, group, modelRoot: group, mixer: null, vrm: null, home,
+      name: record.name, record, index, group, modelRoot: group, mixer: null, vrm: null, home,
       target: new THREE.Vector3(group.position.x, 0, group.position.z + 1.1),
       idle: Math.random() * 3, speed: 0.4, phase: 0, jump: 0,
     };
@@ -450,13 +564,40 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
   function addModel(record) {
     if (!record?.blob) return;
     if (characters.length >= HOUSE_POSITIONS.length * 2) {
-      setStatus("The grove is full (12 companions).");
+      setStatus("The haven is full (12 companions).");
       return;
     }
+    if (game && game.count <= characters.length) game.addVillager(characters.length, 0);
     void loadRecord(record);
   }
 
   function update(dt) {
+    if (game) {
+      game.tick(dt);
+      for (const character of characters) {
+        const id = character.index;
+        const group = character.group;
+        const x = game.x(id);
+        const z = game.z(id);
+        const state = game.state(id);
+        const dx = x - group.position.x;
+        const dz = z - group.position.z;
+        group.position.x = x;
+        group.position.z = z;
+        if (Math.abs(dx) + Math.abs(dz) > 0.002) group.rotation.y = Math.atan2(dx, dz);
+        if (state === 2) group.position.y = Math.abs(Math.sin(performance.now() / 120)) * 0.18;
+        else group.position.y = 0;
+        if (character.mixer) character.mixer.update(dt);
+        if (character.vrm) character.vrm.update(dt);
+        const scale = selected === character ? 1.04 : 1;
+        group.scale.lerp(new THREE.Vector3(scale, scale, scale), 0.12);
+      }
+      if (walletEl && walletEl.textContent !== `✿ ${game.wallet}`) {
+        renderWallet();
+        if (!shopEl.hidden) renderShop();
+      }
+      return;
+    }
     for (const character of characters) {
       const group = character.group;
       const target = character.target;
@@ -494,7 +635,6 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
       } else {
         group.position.y = 0;
       }
-      if (character.label) character.label.quaternion.copy(camera.quaternion);
       const scale = selected === character ? 1.04 : 1;
       group.scale.lerp(new THREE.Vector3(scale, scale, scale), 0.12);
     }
@@ -554,6 +694,11 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
   canvas.addEventListener("wheel", wheel, { passive: false });
 
   shell.querySelector('[data-act="add"]').addEventListener("click", () => fileInput.click());
+  shell.querySelector('[data-act="shop"]').addEventListener("click", () => {
+    shopEl.hidden = !shopEl.hidden;
+    if (!shopEl.hidden) { renderWallet(); renderShop(); }
+  });
+  shell.querySelector('[data-act="close-shop"]').addEventListener("click", () => { shopEl.hidden = true; });
   shell.querySelector('[data-act="call"]').addEventListener("click", () => call(selected));
   shell.querySelector('[data-act="play"]').addEventListener("click", () => play(selected));
   shell.querySelector('[data-act="nap"]').addEventListener("click", () => nap(selected));
@@ -580,7 +725,9 @@ export function mountGrove(container, { models = [], accent = "#e05a6b", onImpor
     addModel({ ...record, name: record.name || `Companion ${index + 1}`, type: record.type });
   }
   updateRoster();
-  if (!characters.length) setStatus("Add a VRM or GLB to start your grove.");
+  renderWallet();
+  renderShop();
+  if (!characters.length) setStatus("Add a VRM or GLB to start your haven.");
 
   return () => {
     disposed = true;

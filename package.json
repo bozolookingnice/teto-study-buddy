@@ -1,11 +1,12 @@
 {
   "name": "teto-study-buddy",
-  "version": "0.5.1",
+  "version": "0.5.3",
   "private": true,
   "type": "module",
   "description": "Standalone Teto LearnHarness companion with a VRM stage and local RVC voice",
   "scripts": {
     "build": "node build.mjs",
+    "build:wasm": "./scripts/build-wasm.sh",
     "test": "node --test tests/*.test.mjs",
     "install:local": "node build.mjs && node scripts/install-local.mjs"
   },

@@ -446,6 +446,24 @@ exports.activate = async function activate(ctx) {
     .map((name) => fsp.rm(path.join(havenTmp, name), { recursive: true, force: true })));
   const uploads = new Map();
 
+  const lifeFile = path.join(dataDir, "life.json");
+  let lifeWrite = Promise.resolve();
+  ctx.handle("life.get", async () => {
+    abortIfNeeded(ctx.signal);
+    const value = await readJson(lifeFile, null);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  });
+  ctx.handle("life.set", async (input) => {
+    abortIfNeeded(ctx.signal);
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid life state.");
+    const body = JSON.stringify(input, null, 2) + "\n";
+    if (Buffer.byteLength(body) > 64 * 1024) throw new Error("Life state is too large.");
+    const write = lifeWrite.then(() => atomicWrite(lifeFile, Buffer.from(body, "utf8")));
+    lifeWrite = write.catch(() => {});
+    await write;
+    return { ok: true };
+  });
+
   ctx.handle("haven.list", async () => {
     abortIfNeeded(ctx.signal);
     const entries = await fsp.readdir(havenDir).catch(() => []);

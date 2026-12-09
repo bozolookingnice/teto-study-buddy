@@ -14,6 +14,7 @@ import { InlineReader, visibleLessonBlocks } from "./inline-reader.js";
 import { FloatingHead } from "./floating-head.js";
 import { Progress } from "./reader/progress.js";
 import { buildReadingPlan, planForLatestAssistant, planAtOffset, rawOffsetAtPoint } from "./reading-plan.js";
+import { loadGameCore, hashText, localDayNumber } from "./game-core.js";
 import {
   EDGE_VOICES, ENGINES, FISH_DEFAULT_VOICE, FISH_MODELS, engineForSource, setEngine, ttsRequest, voiceSource,
 } from "./reader/tts-request.js";
@@ -133,6 +134,8 @@ class App {
     this.headPromise = null;
     this.repairingPack = false;
     this.progress = null;
+    this.game = null;
+    this.gameSaveTimer = 0;
     this.lastContext = null;
     this.lastPassages = null;
     this.sourcePassages = null;
@@ -237,6 +240,7 @@ class App {
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = null;
     this.inlineReader?.clear();
+    void this.saveGame();
     this.narrator?.dispose();
     await this.audio?.dispose();
   }
@@ -255,6 +259,7 @@ class App {
       if (this.activationSignal.aborted || this.disposed) return;
       this.pack = await this.loadPack(this.character.id);
       void this.restoreActiveModel();
+      await this.loadGame();
       this.progress = await Progress.load(this.ctx);
       try { await this.refreshVoiceState(); } catch (error) { console.warn("Teto Study Buddy: voice config unavailable.", error); }
       if (this.activationSignal.aborted || this.disposed) return;
@@ -552,6 +557,7 @@ class App {
   async awardSentence(event) {
     if (!this.progress) return;
     const dayBonus = this.progress.touchDay();
+    const beforeLevel = this.progress.level;
     const result = this.progress.awardSentence(event.text);
     if (dayBonus) {
       const extra = this.progress.add(dayBonus);
@@ -559,6 +565,13 @@ class App {
       result.level = this.progress.level;
     }
     try { await this.progress.save(this.ctx); } catch { /* memory-only progress is still usable */ }
+    if (this.game) {
+      this.game.setDay(localDayNumber());
+      const levels = Math.max(0, this.progress.level - beforeLevel);
+      const petals = this.game.awardStudy(result.xp, levels, dayBonus > 0 ? this.progress.streak : 0, hashText(event.text));
+      if (petals > 0) this.floatingHead?.setBubble(`+${petals} ✿`, 1800);
+      void this.saveGame();
+    }
     this.floatingHead?.setProgress(this.progress, result);
   }
 
@@ -708,9 +721,9 @@ class App {
     await this.startInline(context);
   }
 
-  openGrove() {
-    try { this.ctx.app.openView("grove"); }
-    catch (error) { console.warn("Teto Study Buddy: could not open Companion Grove.", error); }
+  openHaven() {
+    try { this.ctx.app.openView("haven"); }
+    catch (error) { console.warn("Teto Study Buddy: could not open Chibi Haven.", error); }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -918,6 +931,35 @@ class App {
     void this.mountFloatingHead();
   }
 
+  async loadGame() {
+    try {
+      this.game = await loadGameCore(this.pluginAssetUrl("game-core.wasm"));
+      const saved = await this.ctx.call("life.get");
+      if (saved) this.game.restore(saved);
+      else this.game.init(Date.now());
+      this.game.setDay(localDayNumber());
+    } catch (error) {
+      console.warn("Teto: WASM game core unavailable.", error);
+      this.game = null;
+    }
+  }
+
+  async saveGame() {
+    if (!this.game) return;
+    try { await this.ctx.call("life.set", this.game.snapshot()); }
+    catch (error) { console.warn("Teto: could not save Chibi Haven state.", error); }
+  }
+
+  syncHavenVillagers(models) {
+    if (!this.game) return;
+    let changed = false;
+    while (this.game.count < Math.min(8, models.length)) {
+      this.game.addVillager(this.game.count, 0);
+      changed = true;
+    }
+    if (changed) void this.saveGame();
+  }
+
   async loadHavenModels() {
     const models = [];
     const seen = new Set();
@@ -992,19 +1034,22 @@ class App {
     return record;
   }
 
-  async mountGrove(container, signal) {
+  async mountHaven(container, signal) {
     await this.ready;
     if (signal.aborted) return () => {};
     const models = await this.loadHavenModels();
     if (signal.aborted) return () => {};
-    const module = await import(this.pluginAssetUrl("grove.js"));
+    this.syncHavenVillagers(models);
+    const module = await import(this.pluginAssetUrl("haven.js"));
     if (signal.aborted) return () => {};
-    const dispose = module.mountGrove(container, {
+    const dispose = module.mountHaven(container, {
       models,
+      game: this.game,
       accent: this.character.color || "#e05a6b",
+      onSave: () => this.saveGame(),
       onImport: (file) => this.importHavenModel(file),
       onUse: (record) => this.setCompanionModel(record),
-      onNotice: (message) => console.warn("Companion Grove:", message),
+      onNotice: (message) => console.warn("Chibi Haven:", message),
     });
     const abort = () => { try { dispose(); } catch { /* already gone */ } };
     signal.addEventListener("abort", abort, { once: true });
@@ -1019,8 +1064,8 @@ class App {
     });
     this.ctx.registerView({
       id: "haven",
-      name: "Companion Grove",
-      mount: (container, signal) => this.mountGrove(container, signal),
+      name: "Chibi Haven",
+      mount: (container, signal) => this.mountHaven(container, signal),
     });
   }
 
@@ -1033,13 +1078,13 @@ class App {
         <div class="teto-home__hero-copy">
           <div class="teto-home__eyebrow">LearnHarness companion</div>
           <h1>Study with your Teto.</h1>
-          <button type="button" class="teto-btn" data-act="grove">Open Companion Grove</button>
+          <button type="button" class="teto-btn" data-act="haven">Open Chibi Haven</button>
         </div>
         <div class="teto-home__hero-stage" data-role="stage"></div>
       </div>
       <p class="teto-home__legal">Personal use only. Teto’s character rights belong to their respective holders. The built-in VRM is CC-BY-SA 4.0 by Fahmi4869; see THIRD-PARTY.md. Do not redistribute the RVC model or voicebank.</p>`;
 
-    root.querySelector('[data-act="grove"]')?.addEventListener("click", () => this.openGrove());
+    root.querySelector('[data-act="haven"]')?.addEventListener("click", () => this.openHaven());
     const stageHost = root.querySelector('[data-role="stage"]');
     const stage = this.createStage(stageHost);
     stage.setSpeaking(false);
