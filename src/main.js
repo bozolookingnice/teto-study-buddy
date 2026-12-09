@@ -708,9 +708,9 @@ class App {
     await this.startInline(context);
   }
 
-  openHaven() {
-    try { this.ctx.app.openView("haven"); }
-    catch (error) { console.warn("Teto Study Buddy: could not open Chibi Haven.", error); }
+  openGrove() {
+    try { this.ctx.app.openView("grove"); }
+    catch (error) { console.warn("Teto Study Buddy: could not open Companion Grove.", error); }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -992,19 +992,19 @@ class App {
     return record;
   }
 
-  async mountHaven(container, signal) {
+  async mountGrove(container, signal) {
     await this.ready;
     if (signal.aborted) return () => {};
     const models = await this.loadHavenModels();
     if (signal.aborted) return () => {};
-    const module = await import(this.pluginAssetUrl("haven.js"));
+    const module = await import(this.pluginAssetUrl("grove.js"));
     if (signal.aborted) return () => {};
-    const dispose = module.mountHaven(container, {
+    const dispose = module.mountGrove(container, {
       models,
       accent: this.character.color || "#e05a6b",
       onImport: (file) => this.importHavenModel(file),
       onUse: (record) => this.setCompanionModel(record),
-      onNotice: (message) => console.warn("Chibi Haven:", message),
+      onNotice: (message) => console.warn("Companion Grove:", message),
     });
     const abort = () => { try { dispose(); } catch { /* already gone */ } };
     signal.addEventListener("abort", abort, { once: true });
@@ -1019,8 +1019,8 @@ class App {
     });
     this.ctx.registerView({
       id: "haven",
-      name: "Chibi Haven",
-      mount: (container, signal) => this.mountHaven(container, signal),
+      name: "Companion Grove",
+      mount: (container, signal) => this.mountGrove(container, signal),
     });
   }
 
@@ -1033,13 +1033,13 @@ class App {
         <div class="teto-home__hero-copy">
           <div class="teto-home__eyebrow">LearnHarness companion</div>
           <h1>Study with your Teto.</h1>
-          <button type="button" class="teto-btn" data-act="haven">Open Chibi Haven</button>
+          <button type="button" class="teto-btn" data-act="grove">Open Companion Grove</button>
         </div>
         <div class="teto-home__hero-stage" data-role="stage"></div>
       </div>
       <p class="teto-home__legal">Personal use only. Teto’s character rights belong to their respective holders. The built-in VRM is CC-BY-SA 4.0 by Fahmi4869; see THIRD-PARTY.md. Do not redistribute the RVC model or voicebank.</p>`;
 
-    root.querySelector('[data-act="haven"]')?.addEventListener("click", () => this.openHaven());
+    root.querySelector('[data-act="grove"]')?.addEventListener("click", () => this.openGrove());
     const stageHost = root.querySelector('[data-role="stage"]');
     const stage = this.createStage(stageHost);
     stage.setSpeaking(false);

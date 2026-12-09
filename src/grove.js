@@ -1,5 +1,5 @@
 /**
- * Chibi Haven — a small 3D home for imported rigged companions.
+ * Companion Grove — a small 3D home for imported rigged companions.
  *
  * Models are loaded directly from the user's files (VRM or GLB). Each one gets
  * a cottage, wanders between its door and the village square, and can be
@@ -112,38 +112,38 @@ function normalizeModel(object, targetHeight) {
   return scale;
 }
 
-export function mountHaven(container, { models = [], accent = "#e05a6b", onImport, onUse, onNotice } = {}) {
+export function mountGrove(container, { models = [], accent = "#e05a6b", onImport, onUse, onNotice } = {}) {
   const shell = document.createElement("div");
-  shell.className = "teto-haven";
-  shell.style.setProperty("--haven-accent", accent);
+  shell.className = "teto-grove";
+  shell.style.setProperty("--grove-accent", accent);
   shell.innerHTML = `
-    <header class="teto-haven__bar">
+    <header class="teto-grove__bar">
       <div>
-        <div class="teto-haven__eyebrow">A little home for your companions</div>
-        <h1 class="teto-haven__title">Chibi Haven</h1>
+        <div class="teto-grove__eyebrow">A little home for your companions</div>
+        <h1 class="teto-grove__title">Companion Grove</h1>
       </div>
-      <div class="teto-haven__tools">
-        <span class="teto-haven__count" data-role="count"></span>
+      <div class="teto-grove__tools">
+        <span class="teto-grove__count" data-role="count"></span>
         <button type="button" class="teto-btn teto-btn--primary" data-act="add">Add model</button>
       </div>
     </header>
-    <div class="teto-haven__world">
-      <canvas class="teto-haven__canvas"></canvas>
-      <div class="teto-haven__hint">Drag to look around · Scroll to zoom · Click a companion</div>
-      <div class="teto-haven__selected" data-role="selected" hidden>
-        <div class="teto-haven__selected-name" data-role="name"></div>
-        <div class="teto-haven__selected-actions">
+    <div class="teto-grove__world">
+      <canvas class="teto-grove__canvas"></canvas>
+      <div class="teto-grove__hint">Drag to look around · Scroll to zoom · Click a companion</div>
+      <div class="teto-grove__selected" data-role="selected" hidden>
+        <div class="teto-grove__selected-name" data-role="name"></div>
+        <div class="teto-grove__selected-actions">
           <button type="button" data-act="call">Call</button>
           <button type="button" data-act="play">Play</button>
           <button type="button" data-act="nap">Go home</button>
           <button type="button" data-act="use">Use in lesson</button>
         </div>
       </div>
-      <div class="teto-haven__status" data-role="status" role="status" aria-live="polite"></div>
+      <div class="teto-grove__status" data-role="status" role="status" aria-live="polite"></div>
     </div>
-    <footer class="teto-haven__footer">
-      <div class="teto-haven__roster" data-role="roster"></div>
-      <label class="teto-haven__upload">
+    <footer class="teto-grove__footer">
+      <div class="teto-grove__roster" data-role="roster"></div>
+      <label class="teto-grove__upload">
         <input type="file" accept=".vrm,.glb,model/gltf-binary" hidden>
         <span>+ VRM / GLB</span>
       </label>
@@ -283,7 +283,7 @@ export function mountHaven(container, { models = [], accent = "#e05a6b", onImpor
     for (const character of characters) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "teto-haven__chip";
+      button.className = "teto-grove__chip";
       button.textContent = character.name;
       button.classList.toggle("is-selected", selected === character);
       button.addEventListener("click", () => select(character));
@@ -413,13 +413,13 @@ export function mountHaven(container, { models = [], accent = "#e05a6b", onImpor
         try {
           attach(record, gltf, type);
         } catch (error) {
-          console.warn("Chibi Haven: model could not be attached.", error);
+          console.warn("Companion Grove: model could not be attached.", error);
           addPlaceholderRecord(record);
         }
         resolve();
       }, undefined, (error) => {
         if (!disposed) {
-          console.warn("Chibi Haven: model could not load.", error);
+          console.warn("Companion Grove: model could not load.", error);
           addPlaceholderRecord(record);
           setStatus(`${record.name} could not be loaded; a placeholder is keeping its cottage.`);
         }
@@ -450,7 +450,7 @@ export function mountHaven(container, { models = [], accent = "#e05a6b", onImpor
   function addModel(record) {
     if (!record?.blob) return;
     if (characters.length >= HOUSE_POSITIONS.length * 2) {
-      setStatus("The haven is full (12 companions).");
+      setStatus("The grove is full (12 companions).");
       return;
     }
     void loadRecord(record);
@@ -580,7 +580,7 @@ export function mountHaven(container, { models = [], accent = "#e05a6b", onImpor
     addModel({ ...record, name: record.name || `Companion ${index + 1}`, type: record.type });
   }
   updateRoster();
-  if (!characters.length) setStatus("Add a VRM or GLB to start your haven.");
+  if (!characters.length) setStatus("Add a VRM or GLB to start your grove.");
 
   return () => {
     disposed = true;
