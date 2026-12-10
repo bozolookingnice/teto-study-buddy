@@ -62,6 +62,11 @@ test("backend clone path, reference storage and cache", async () => {
     assert.ok(handlers.has("tts"));
     assert.ok(handlers.has("voiceRef.save"));
 
+    await handlers.get("life.set")({ version: 1, wallet: 7, villagers: [] });
+    const life = await handlers.get("life.get")();
+    assert.equal(life.wallet, 7);
+    assert.equal(life.version, 1);
+
     const begin = await handlers.get("haven.begin")({ name: "companion.glb", size: 6 });
     await handlers.get("haven.chunk")({ id: begin.id, index: 0, dataBase64: Buffer.from("abc").toString("base64") });
     await handlers.get("haven.chunk")({ id: begin.id, index: 1, dataBase64: Buffer.from("def").toString("base64") });
