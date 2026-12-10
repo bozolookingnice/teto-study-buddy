@@ -72,7 +72,7 @@ export class FloatingHead {
   async loadStage() {
     const active = this.app.pack?.activeModel;
     const vrm = active?.type === "vrm" ? active : (this.app.pack?.vrm ?? active);
-    const model = active?.type !== "vrm" ? active : (this.app.pack?.model ?? active);
+    const model = active?.type === "glb" ? active : (!active ? this.app.pack?.model : null);
     const customVrm = Boolean(vrm?.blob && !vrm.builtin);
     if (!vrm?.blob && !model?.blob) {
       this.root?.classList.add("is-fallback");
@@ -104,11 +104,9 @@ export class FloatingHead {
           console.warn("Teto chibi: 3D companion unavailable.", message);
         },
       };
-      impl = active?.type === "glb" || (!active && model?.blob)
+      impl = model?.blob
         ? module.createStage3D(this.canvas, options)
-        : (active?.type === "vrm" || customVrm)
-          ? module.createVrmStage(this.canvas, options)
-          : module.createVrmHeadStage(this.canvas, options);
+        : module.createVrmHeadStage(this.canvas, options);
       this.impl = impl;
       impl.setSpeaking(this.speaking);
       impl.setMouth(this.level);
