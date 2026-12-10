@@ -37,9 +37,9 @@ export class FloatingHead {
     const root = document.createElement("div");
     root.className = "teto-chibi";
     root.setAttribute("role", "button");
-    root.setAttribute("aria-label", "Companion — click to pause or continue, double-click for Chibi Haven");
+    root.setAttribute("aria-label", "Companion — click to pause or continue, double-click for Model Library");
     root.tabIndex = 0;
-    root.title = "Companion — click to pause or continue · double-click for Chibi Haven";
+    root.title = "Companion — click to pause or continue · double-click for Model Library";
     root.innerHTML = `
       <div class="teto-chibi__bubble" hidden></div>
       <div class="teto-chibi__stage">
@@ -79,7 +79,7 @@ export class FloatingHead {
       return;
     }
     try {
-      const full = Boolean(model?.blob) || customVrm;
+      const full = Boolean(model?.blob);
       if (full) {
         this.root?.classList.add("is-character");
         this.root?.querySelector(".teto-chibi__stage")?.classList.add("is-character");
@@ -141,13 +141,13 @@ export class FloatingHead {
       event.stopPropagation();
       window.clearTimeout(this.clickTimer);
       this.clickTimer = 0;
-      void this.app.openHaven();
+      void this.app.openModelLibrary();
     });
     root.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.shiftKey) void this.app.openHaven();
+      if (event.shiftKey) void this.app.openModelLibrary();
       else void this.app.toggleNarration();
     });
   }

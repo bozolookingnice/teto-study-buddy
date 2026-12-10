@@ -9,7 +9,7 @@ import { Narrator } from "./reader/narrator.js";
 import { Stage2D } from "./reader/stage2d.js";
 import { Stage3DAdapter } from "./reader/stage3dadapter.js";
 import { open3DDialog, openAssetsDialog, openVoiceDialog } from "./reader/dialogs.js";
-import { markdownToSpeech, selectPassages, splitSentences } from "./reader/extract.js";
+import { selectPassages } from "./reader/extract.js";
 import { InlineReader, visibleLessonBlocks } from "./inline-reader.js";
 import { FloatingHead } from "./floating-head.js";
 import { Progress } from "./reader/progress.js";
@@ -20,6 +20,9 @@ import {
 } from "./reader/tts-request.js";
 
 const ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H11v16H6.5A2.5 2.5 0 0 0 4 21.5z"></path><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H13v16h4.5a2.5 2.5 0 0 1 2.5 2.5z"></path></svg>`;
+
+/** The view id is shared by the home button, the chibi and the registry. */
+
 
 function el(tag, className = "", text = "") {
   const node = document.createElement(tag);
@@ -112,6 +115,114 @@ async function blobToBase64(blob) {
   return btoa(binary);
 }
 
+/* ------------------------------------------------------------ Chibi models */
+
+const CHIBI_STYLE_RE = /^[a-z0-9][a-z0-9._-]{0,31}$/u;
+
+/** Generated chibis are identified by a stable, URL-safe style id. */
+export function normalizeChibiStyle(value) {
+  const style = String(value ?? "").trim().toLowerCase();
+  return CHIBI_STYLE_RE.test(style) ? style : "";
+}
+
+/**
+ * Chibi records deliberately carry no Blob and no size: the four-direction
+ * sprite is generated from `style`. The Haven UI consumes `{name,kind,style}`.
+ */
+export function chibiModelRecord(entry) {
+  const style = normalizeChibiStyle(entry?.style);
+  if (!style) return null;
+  const name = String(entry?.name ?? "").trim().slice(0, 80) || style;
+  return { name, kind: "chibi", style };
+}
+
+export function normalizeChibiLibrary(entries) {
+  const result = [];
+  const seen = new Set();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const record = chibiModelRecord(entry);
+    if (!record || seen.has(record.style)) continue;
+    seen.add(record.style);
+    result.push(record);
+    if (result.length >= 32) break;
+  }
+  return result;
+}
+
+function modelLabel(record, fallback = "Companion") {
+  const raw = String(record?.name || fallback).split("/").pop() || fallback;
+  return raw.replace(/\.(vrm|glb)$/iu, "").trim().slice(0, 80) || fallback;
+}
+
+function modelType(record, fallback = "glb") {
+  const declared = String(record?.type || "").toLowerCase();
+  if (declared === "vrm" || declared === "glb") return declared;
+  return /\.vrm$/iu.test(String(record?.name || "")) ? "vrm" : fallback;
+}
+
+/**
+ * The level panel contract shared with the Haven view. Keeping this pure makes
+ * the snapshot easy to test and keeps `onProgress` from leaking Progress
+ * internals into the UI.
+ */
+export function progressSnapshotFor(progress) {
+  if (!progress) {
+    return { level: 1, xp: 0, nextXp: 155, ratio: 0, title: "Kouhai", streak: 0, totalXp: 0 };
+  }
+  return {
+    level: progress.level,
+    xp: progress.xp,
+    nextXp: progress.nextXp,
+    ratio: progress.ratio,
+    title: progress.title,
+    streak: progress.streak,
+    totalXp: progress.totalXp,
+  };
+}
+
+/**
+ * Build the Haven roster without touching the DOM.
+ *
+ * - The bundled Teto is a blob-free chibi sprite and is added when no custom
+ *   VRM is active. The built-in VRM is never added as a second village model.
+ * - Imported VRM/GLB records keep their Blob and are de-duplicated by
+ *   type/name/size, so IndexedDB and `haven.list` copies of one file show once.
+ * - Library chibis need only `{name, style}`; a Blob is never required.
+ */
+export function buildHavenModels({ vrm = null, model = null, imported = [], library = [] } = {}) {
+  const models = [];
+  const seenModels = new Set();
+  const seenStyles = new Set();
+  const chibis = normalizeChibiLibrary(library);
+
+  const addChibi = (entry) => {
+    const record = chibiModelRecord(entry);
+    if (!record || seenStyles.has(record.style)) return;
+    seenStyles.add(record.style);
+    models.push(record);
+  };
+  const addModel = (record, fallbackType) => {
+    if (!record?.blob) return;
+    const name = modelLabel(record);
+    const type = modelType(record, fallbackType);
+    const size = Number(record.size ?? record.blob.size) || 0;
+    const key = `${type}:${name}:${size}`;
+    if (seenModels.has(key)) return;
+    seenModels.add(key);
+    models.push({ name, blob: record.blob, type, size });
+  };
+
+  // The village cast is made of real 3D models. The bundled Teto VRM is the
+  // default; imported VRM/GLB models join it. No procedural sprite is forced
+  // into the roster.
+  const customVrm = Boolean(vrm?.blob && !vrm.builtin);
+  if (!customVrm) models.push({ name: "Teto", kind: "chibi3d", style: "teto", size: 0 });
+  if (customVrm) addModel(vrm, "vrm");
+  addModel(model, "glb");
+  for (const record of Array.isArray(imported) ? imported : []) addModel(record, "glb");
+  return models;
+}
+
 
 
 class App {
@@ -136,6 +247,13 @@ class App {
     this.progress = null;
     this.game = null;
     this.gameSaveTimer = 0;
+    this.gameSaveQueue = Promise.resolve();
+    this.progressSaveQueue = Promise.resolve();
+    this.lifeRevision = 0;
+    this.lifeLoaded = false;
+    this.havenProgressListeners = new Set();
+    this.awardedSentences = new Set();
+    this.chibiLibrary = [];
     this.lastContext = null;
     this.lastPassages = null;
     this.sourcePassages = null;
@@ -212,11 +330,8 @@ class App {
     });
     this.questionObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
     this.visibilityHandler = () => {
-      if (document.visibilityState !== "visible" || !this.game) return;
-      const day = localDayNumber();
-      this.game.setDay(day);
-      this.game.dailyReset(day);
-      this.game.spawnVisitor(day);
+      if (document.visibilityState !== "visible") return;
+      this.rollDay();
       void this.saveGame();
     };
     document.addEventListener("visibilitychange", this.visibilityHandler);
@@ -251,7 +366,8 @@ class App {
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = null;
     this.inlineReader?.clear();
-    void this.saveGame();
+    this.havenProgressListeners.clear();
+    try { await this.saveGame(); } catch { /* the backend may already be gone */ }
     this.narrator?.dispose();
     await this.audio?.dispose();
   }
@@ -270,8 +386,10 @@ class App {
       if (this.activationSignal.aborted || this.disposed) return;
       this.pack = await this.loadPack(this.character.id);
       void this.restoreActiveModel();
-      await this.loadGame();
+      // Chibi Haven was removed; the on-page companion model is the only 3D surface.
       this.progress = await Progress.load(this.ctx);
+      this.syncProgressLevels();
+      this.notifyHavenProgress();
       try { await this.refreshVoiceState(); } catch (error) { console.warn("Teto Study Buddy: voice config unavailable.", error); }
       if (this.activationSignal.aborted || this.disposed) return;
       this.bindLessonClick();
@@ -527,7 +645,7 @@ class App {
       if (event.button !== undefined && event.button !== 0) return;
       const target = event.target instanceof Element ? event.target : null;
       if (!target) return;
-      if (target.closest("button, a, input, select, textarea, [contenteditable='true'], .teto-chibi, .teto-reader, .teto-dialog")) return;
+      if (target.closest("button, a, input, select, textarea, [contenteditable='true'], .teto-chibi, .teto-inline, .teto-dialog")) return;
       if ((window.getSelection()?.toString() ?? "").trim()) return;
       const block = target.closest("p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption");
       if (!block) return;
@@ -565,25 +683,78 @@ class App {
   }
 
 
+  /** Snapshot consumed by Chibi Haven's level panel. */
+  progressSnapshot() {
+    return progressSnapshotFor(this.progress);
+  }
+
+  /** Subscribe a Haven view to live progress; returns an unsubscribe function. */
+  subscribeHavenProgress(listener) {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (snapshot) => {
+      try { listener(snapshot); } catch (error) { console.warn("Teto: Haven progress listener failed.", error); }
+    };
+    this.havenProgressListeners.add(wrapped);
+    wrapped(this.progressSnapshot());
+    return () => this.havenProgressListeners.delete(wrapped);
+  }
+
+  notifyHavenProgress() {
+    if (!this.havenProgressListeners.size) return;
+    const snapshot = this.progressSnapshot();
+    for (const listener of [...this.havenProgressListeners]) listener(snapshot);
+    return snapshot;
+  }
+
+  /**
+   * Award the reading XP for one spoken sentence exactly once per app
+   * session. The narrator can emit a sentence-done event again after a seek,
+   * replay or pause/resume; without this ledger the XP (and the level petals
+   * derived from it) would be paid twice.
+   */
   async awardSentence(event) {
-    if (!this.progress) return;
+    if (!this.progress || !event) return;
+    const text = String(event.text || "").trim();
+    if (!text) return;
+    const key = `${localDayNumber()}|${hashText(text)}`;
+    if (this.awardedSentences.has(key)) {
+      this.floatingHead?.setProgress(this.progress, {
+        xp: 0, leveled: false, level: this.progress.level, title: this.progress.title,
+      });
+      return;
+    }
+    this.awardedSentences.add(key);
+
     const dayBonus = this.progress.touchDay();
-    const beforeLevel = this.progress.level;
-    const result = this.progress.awardSentence(event.text);
+    const result = this.progress.awardSentence(text);
     if (dayBonus) {
       const extra = this.progress.add(dayBonus);
       result.leveled = result.leveled || extra.leveled;
       result.level = this.progress.level;
     }
-    try { await this.progress.save(this.ctx); } catch { /* memory-only progress is still usable */ }
+
+    // The game call happens before the first await so concurrent narrator
+    // events cannot interleave a stale snapshot write.
     if (this.game) {
-      this.game.setDay(localDayNumber());
-      const levels = Math.max(0, this.progress.level - beforeLevel);
-      const petals = this.game.awardStudy(result.xp, levels, dayBonus > 0 ? this.progress.streak : 0, hashText(event.text));
+      this.rollDay();
+      // levels_paid is persisted in life.json, so a reload cannot pay the same
+      // level reward again. It is cumulative (level - 1), not per-event.
+      const levelTarget = Math.max(0, this.progress.level - 1);
+      const unpaidLevels = Math.max(0, levelTarget - this.game.levelsPaid);
+      const petals = this.game.awardStudy(
+        result.xp,
+        unpaidLevels,
+        dayBonus > 0 ? this.progress.streak : 0,
+        hashText(text),
+      );
+      if (unpaidLevels > 0) this.game.setLevelsPaid(levelTarget);
       if (petals > 0) this.floatingHead?.setBubble(`+${petals} ✿`, 1800);
       void this.saveGame();
     }
+
     this.floatingHead?.setProgress(this.progress, result);
+    this.notifyHavenProgress();
+    await this.saveProgress();
   }
 
   async finishRun() {
@@ -596,8 +767,30 @@ class App {
     if (this.runComplete || !this.progress) return;
     this.runComplete = true;
     const result = this.progress.add(15);
-    try { await this.progress.save(this.ctx); } catch { /* ignore */ }
     this.floatingHead?.setProgress(this.progress, result);
+    this.notifyHavenProgress();
+    await this.saveProgress();
+  }
+
+  async saveProgress() {
+    if (!this.progress) return;
+    const save = this.progressSaveQueue.then(() => this.progress.save(this.ctx));
+    this.progressSaveQueue = save.catch(() => {});
+    try { await save; } catch { /* memory-only progress is still usable */ }
+  }
+
+  /**
+   * A fresh install can already have a high reading level. Paying every
+   * historical level on the first sentence would be a windfall; mark them as
+   * already paid when there is no life.json yet.
+   */
+  syncProgressLevels() {
+    if (!this.game || !this.progress || this.lifeLoaded) return;
+    const paid = Math.max(0, this.progress.level - 1);
+    if (this.game.levelsPaid !== paid) {
+      this.game.setLevelsPaid(paid);
+      void this.saveGame();
+    }
   }
 
   /* ---------------------------------------------------------------- actions */
@@ -732,9 +925,16 @@ class App {
     await this.startInline(context);
   }
 
-  openHaven() {
-    try { this.ctx.app.openView("haven"); }
-    catch (error) { console.warn("Teto Study Buddy: could not open Chibi Haven.", error); }
+  async openModelLibrary() {
+    await this.ready;
+    if (this.activationSignal.aborted) return;
+    try {
+      const module = await import(this.pluginAssetUrl("model-library.js"));
+      const models = (await this.loadHavenModels()).filter((record) => record.blob);
+      module.openModelLibrary(this, { models });
+    } catch (error) {
+      console.warn("Teto: could not open the companion model library.", error);
+    }
   }
 
   /* ---------------------------------------------------------------- state */
@@ -918,7 +1118,7 @@ class App {
     if (!wanted) return;
     try {
       const models = await this.loadHavenModels();
-      const record = models.find((item) => item.name === wanted);
+      const record = models.find((item) => item.name === wanted && item.blob);
       if (record && !this.disposed) {
         this.pack.activeModel = record;
         this.floatingHead?.dispose();
@@ -929,6 +1129,16 @@ class App {
     } catch (error) {
       console.warn("Teto: could not restore the companion model.", error);
     }
+  }
+
+  async useBuiltInCompanion() {
+    this.settings.havenActiveModel = "";
+    await this.saveSettings();
+    this.pack.activeModel = this.pack?.vrm?.builtin ? this.pack.vrm : null;
+    this.floatingHead?.dispose();
+    this.floatingHead = null;
+    this.headPromise = null;
+    void this.mountFloatingHead();
   }
 
   async setCompanionModel(record) {
@@ -942,25 +1152,70 @@ class App {
     void this.mountFloatingHead();
   }
 
+  /**
+   * Apply the local calendar day exactly once. WASM makes both calls
+   * idempotent for a day, so calling this on load, visibility and the first
+   * sentence of a new day is safe and never double-decays needs.
+   */
+  rollDay(day = localDayNumber()) {
+    if (!this.game) return;
+    this.game.setDay(day);
+    this.game.dailyReset(day);
+    this.game.spawnVisitor(day);
+  }
+
   async loadGame() {
     try {
       this.game = await loadGameCore(this.pluginAssetUrl("game-core.wasm"));
-      const saved = await this.ctx.call("life.get");
-      if (saved) this.game.restore(saved);
-      else this.game.init(Date.now());
-      this.game.setDay(localDayNumber());
-      this.game.dailyReset(localDayNumber());
-      this.game.spawnVisitor(localDayNumber());
     } catch (error) {
       console.warn("Teto: WASM game core unavailable.", error);
       this.game = null;
+      return;
+    }
+    let saved = null;
+    try { saved = await this.ctx.call("life.get"); }
+    catch (error) { console.warn("Teto: could not read Chibi Haven state.", error); }
+    try {
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) {
+        this.lifeRevision = Number.isFinite(Number(saved.revision)) ? Number(saved.revision) : 0;
+        this.lifeLoaded = this.game.restore(saved);
+      }
+      if (!this.lifeLoaded) {
+        this.game.init(Date.now());
+        this.lifeRevision = 0;
+      }
+      // A same-day reload is a no-op in WASM (set_visitor hydrates reset_day),
+      // while a newer calendar day applies one daily pass and one visitor.
+      this.rollDay();
+      // Persist the first-run state immediately, so reopening the plugin on the
+      // same day does not reroll the visitor or repeat overnight decay.
+      void this.saveGame();
+    } catch (error) {
+      console.warn("Teto: could not restore Chibi Haven state.", error);
     }
   }
 
   async saveGame() {
     if (!this.game) return;
-    try { await this.ctx.call("life.set", this.game.snapshot()); }
-    catch (error) { console.warn("Teto: could not save Chibi Haven state.", error); }
+    const snapshot = this.game.snapshot();
+    const write = this.gameSaveQueue.then(async () => {
+      const payload = { ...snapshot };
+      if (Number.isFinite(this.lifeRevision)) payload.revision = this.lifeRevision;
+      const result = await this.ctx.call("life.set", payload);
+      if (Number.isFinite(Number(result?.revision))) this.lifeRevision = Number(result.revision);
+    });
+    this.gameSaveQueue = write.catch(() => {});
+    try {
+      await write;
+    } catch (error) {
+      if (/revision|conflict/iu.test(String(error?.message || error))) {
+        try {
+          const fresh = await this.ctx.call("life.get");
+          if (Number.isFinite(Number(fresh?.revision))) this.lifeRevision = Number(fresh.revision);
+        } catch { /* next write will retry from scratch */ }
+      }
+      console.warn("Teto: could not save Chibi Haven state.", error);
+    }
   }
 
   syncHavenVillagers(models) {
@@ -973,32 +1228,58 @@ class App {
     if (changed) void this.saveGame();
   }
 
+  async loadChibiLibrary() {
+    try {
+      const saved = await this.ctx.call("chibi.list");
+      if (Array.isArray(saved)) this.chibiLibrary = normalizeChibiLibrary(saved);
+    } catch { /* generated chibis stay in memory for this session */ }
+    return this.chibiLibrary;
+  }
+
+  async installChibi(entry) {
+    const record = chibiModelRecord(entry);
+    if (!record) throw new Error("A chibi style is required.");
+    try {
+      const saved = await this.ctx.call("chibi.add", { name: record.name, style: record.style });
+      this.chibiLibrary = Array.isArray(saved)
+        ? normalizeChibiLibrary(saved)
+        : normalizeChibiLibrary([...this.chibiLibrary, record]);
+    } catch (error) {
+      console.warn("Teto: the chibi library is using session storage.", error);
+      this.chibiLibrary = normalizeChibiLibrary([...this.chibiLibrary, record]);
+    }
+    // The Haven view adds the sprite itself; the WASM roster needs a matching
+    // villager so movement/care/shop state has a slot for it. A Blob is never
+    // involved in this path.
+    if (this.game && this.game.count < 8) {
+      this.game.addVillager(this.game.count, 0);
+      void this.saveGame();
+    }
+    return record;
+  }
+
+  async removeChibi(style) {
+    const wanted = normalizeChibiStyle(style);
+    if (!wanted) return this.chibiLibrary;
+    try {
+      const saved = await this.ctx.call("chibi.remove", { style: wanted });
+      if (Array.isArray(saved)) this.chibiLibrary = normalizeChibiLibrary(saved);
+    } catch { /* remove locally below */ }
+    this.chibiLibrary = this.chibiLibrary.filter((item) => item.style !== wanted);
+    return this.chibiLibrary;
+  }
+
   async loadHavenModels() {
-    const models = [];
-    const seen = new Set();
-    const add = (record, type, name) => {
-      if (!record?.blob) return;
-      const key = `${name}|${record.size || record.blob.size}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      models.push({ name: name || "Companion", blob: record.blob, type, size: record.blob.size });
-    };
-    if (this.pack?.vrm?.blob) {
-      add(this.pack.vrm, "vrm", this.pack.vrm.builtin ? "Teto" : (this.pack.vrm.name || "Teto"));
-    }
-    if (this.pack?.model?.blob) {
-      add(this.pack.model, "glb", this.pack.model.name || "Companion");
-    }
+    const imported = [];
     try {
       const records = await listAssets(this.character.id);
-      for (const record of records.filter((item) => item.kind === "haven")) {
-        add(record, /\.vrm$/i.test(record.name || "") ? "vrm" : "glb", record.name || "Companion");
-      }
+      for (const record of records.filter((item) => item.kind === "haven")) imported.push(record);
     } catch { /* backend copy may still work */ }
     try {
       const saved = await this.ctx.call("haven.list");
       for (const item of Array.isArray(saved) ? saved : []) {
         try {
+          if (!(Number(item.size) > 0)) continue;
           const parts = [];
           const chunk = 512_000;
           for (let offset = 0; offset < item.size; offset += chunk) {
@@ -1008,13 +1289,23 @@ class App {
             parts.push(base64ToBlob(data.dataBase64, item.mime));
           }
           const blob = new Blob(parts, { type: item.mime || "model/gltf-binary" });
-          add({ blob }, /\.vrm$/i.test(item.name) ? "vrm" : "glb", item.name.replace(/\.(vrm|glb)$/i, ""));
+          imported.push({ ...item, blob, size: blob.size });
         } catch (error) {
           console.warn("Teto: could not restore a haven model.", item.name, error);
         }
       }
     } catch { /* no saved models yet */ }
-    return models;
+    const library = await this.loadChibiLibrary();
+    // "Use in lesson" can select an imported VRM without changing pack.vrm;
+    // that active custom VRM must replace the built-in chibi, not duplicate it.
+    const active = this.pack?.activeModel;
+    const activeVrm = active?.blob && modelType(active) === "vrm" ? active : this.pack?.vrm;
+    return buildHavenModels({
+      vrm: activeVrm,
+      model: this.pack?.model,
+      imported,
+      library,
+    });
   }
 
   async importHavenModel(file) {
@@ -1047,38 +1338,12 @@ class App {
     return record;
   }
 
-  async mountHaven(container, signal) {
-    await this.ready;
-    if (signal.aborted) return () => {};
-    const models = await this.loadHavenModels();
-    if (signal.aborted) return () => {};
-    this.syncHavenVillagers(models);
-    const module = await import(this.pluginAssetUrl("haven.js"));
-    if (signal.aborted) return () => {};
-    const dispose = module.mountHaven(container, {
-      models,
-      game: this.game,
-      accent: this.character.color || "#e05a6b",
-      onSave: () => this.saveGame(),
-      onImport: (file) => this.importHavenModel(file),
-      onUse: (record) => this.setCompanionModel(record),
-      onNotice: (message) => console.warn("Chibi Haven:", message),
-    });
-    const abort = () => { try { dispose(); } catch { /* already gone */ } };
-    signal.addEventListener("abort", abort, { once: true });
-    return abort;
-  }
 
   registerView() {
     this.ctx.registerView({
       id: "home",
       name: "Teto Study Buddy",
       mount: (container, signal) => this.mountHome(container, signal),
-    });
-    this.ctx.registerView({
-      id: "haven",
-      name: "Chibi Haven",
-      mount: (container, signal) => this.mountHaven(container, signal),
     });
   }
 
@@ -1091,13 +1356,19 @@ class App {
         <div class="teto-home__hero-copy">
           <div class="teto-home__eyebrow">LearnHarness companion</div>
           <h1>Study with your Teto.</h1>
-          <button type="button" class="teto-btn" data-act="haven">Open Chibi Haven</button>
+          <button type="button" class="teto-btn" data-act="models">Change companion model</button>
+          <div class="teto-home__level" data-role="level"></div>
         </div>
         <div class="teto-home__hero-stage" data-role="stage"></div>
       </div>
       <p class="teto-home__legal">Personal use only. Teto’s character rights belong to their respective holders. The built-in VRM is CC-BY-SA 4.0 by Fahmi4869; see THIRD-PARTY.md. Do not redistribute the RVC model or voicebank.</p>`;
 
-    root.querySelector('[data-act="haven"]')?.addEventListener("click", () => this.openHaven());
+    const levelEl = root.querySelector('[data-role="level"]');
+    if (levelEl && this.progress) {
+      levelEl.textContent = `Lv ${this.progress.level} · ${this.progress.title} · ${this.progress.streak} day streak`;
+      levelEl.title = `${this.progress.xp} / ${this.progress.nextXp} XP`;
+    }
+    root.querySelector('[data-act="models"]')?.addEventListener("click", () => this.openModelLibrary());
     const stageHost = root.querySelector('[data-role="stage"]');
     const stage = this.createStage(stageHost);
     stage.setSpeaking(false);

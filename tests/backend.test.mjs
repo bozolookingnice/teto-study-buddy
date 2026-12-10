@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { GameCore } from "../src/game-core.js";
 
 const require = createRequire(import.meta.url);
 const backend = require("../src/backend.cjs");
@@ -273,6 +274,195 @@ test("backend Fish Audio engine, key storage, retries and voice search", async (
     if (previousBase === undefined) delete process.env.TETO_FISH_API_BASE; else process.env.TETO_FISH_API_BASE = previousBase;
     if (previousKey !== undefined) process.env.FISH_API_KEY = previousKey;
     await new Promise((resolve) => server.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+function memoryContext(dataDir) {
+  const handlers = new Map();
+  return {
+    handlers,
+    ctx: {
+      dataDirectory: dataDir,
+      signal: new AbortController().signal,
+      handle(name, handler) { handlers.set(name, handler); },
+      cleanup() {},
+    },
+  };
+}
+
+test("life state is validated, atomically queued and revisioned", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "teto-buddy-life-"));
+  const { handlers, ctx } = memoryContext(dataDir);
+  try {
+    await backend.activate(ctx);
+
+    assert.equal(await handlers.get("life.get")(), null);
+    await assert.rejects(handlers.get("life.set")(null), /Invalid life state/);
+    await assert.rejects(handlers.get("life.set")([]), /Invalid life state/);
+    await assert.rejects(handlers.get("life.set")({ version: 2 }), /Unsupported life state version/);
+    await assert.rejects(handlers.get("life.set")({ villagers: "nope" }), /Invalid life villagers/);
+    await assert.rejects(handlers.get("life.set")({ villagers: [null] }), /Invalid life villager/);
+    await assert.rejects(handlers.get("life.set")({ revision: -1 }), /Invalid life revision/);
+    await assert.rejects(
+      handlers.get("life.set")({ version: 1, padding: "x".repeat(70_000) }),
+      /Life state is too large/,
+    );
+
+    const first = await handlers.get("life.set")({
+      version: 1,
+      wallet: -5,
+      day: 9.8,
+      dayPetals: 2,
+      levelsPaid: 3,
+      visitorStatus: 9,
+      visitorRequest: 9,
+      stamps: 2,
+      evil: "the validator must drop this",
+      villagers: [{
+        energy: 999,
+        fullness: 0,
+        social: -12,
+        bond: 55.7,
+        placements: [0, -2, 99, 4],
+        equipment: [5, 6, 8, 7, 4],
+      }],
+      inventory: Array.from({ length: 20 }, (_, item) => (item === 0 ? -1 : item)),
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.revision, 1);
+
+    const life = await handlers.get("life.get")();
+    assert.equal(life.revision, 1);
+    assert.equal(life.wallet, 0);
+    assert.equal(life.day, 9);
+    assert.equal(life.dayPetals, 2);
+    assert.equal(life.levelsPaid, 3);
+    assert.equal(life.visitorStatus, 2);
+    assert.equal(life.visitorRequest, 3);
+    assert.equal(life.stamps, 2);
+    assert.equal(life.evil, undefined);
+    assert.equal(life.villagers[0].energy, 100);
+    assert.equal(life.villagers[0].fullness, 0);
+    assert.equal(life.villagers[0].social, 0);
+    assert.equal(life.villagers[0].bond, 55.7);
+    assert.deepEqual(life.villagers[0].placements, [0, -1, -1, 4, -1, -1, -1, -1, -1]);
+    assert.deepEqual(life.villagers[0].equipment, [5, 6, 8, 7]);
+    assert.equal(life.inventory.length, 18);
+    assert.equal(life.inventory[0], 0);
+    assert.equal(life.inventory[17], 17);
+
+    // A stale host revision is rejected instead of overwriting newer state.
+    await assert.rejects(
+      handlers.get("life.set")({ wallet: 99, revision: 0 }),
+      /revision conflict/,
+    );
+
+    // A write with no revision is still accepted (legacy caller) and bumps it.
+    const second = await handlers.get("life.set")({ wallet: 11 });
+    assert.equal(second.revision, 2);
+
+    // Concurrent writes are serialized in call order; the last one wins.
+    const results = await Promise.all(Array.from({ length: 5 }, (_, index) =>
+      handlers.get("life.set")({ wallet: index })));
+    assert.deepEqual(results.map((result) => result.revision), [3, 4, 5, 6, 7]);
+
+    const final = await handlers.get("life.get")();
+    assert.equal(final.wallet, 4);
+    assert.equal(final.revision, 7);
+    const file = JSON.parse(await readFile(join(dataDir, "life.json"), "utf8"));
+    assert.equal(file.wallet, 4);
+    assert.equal(file.revision, 7);
+    assert.equal((await stat(join(dataDir, "life.json"))).mode & 0o777, 0o600);
+    const entries = await readdir(dataDir);
+    assert.ok(!entries.some((name) => name.endsWith(".tmp")), "atomic writes must not leave temp files");
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("life and chibi library survive a backend restart", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "teto-buddy-restart-"));
+  try {
+    const first = memoryContext(dataDir);
+    await backend.activate(first.ctx);
+    assert.deepEqual(await first.handlers.get("chibi.list")(), []);
+    assert.equal((await first.handlers.get("life.set")({ wallet: 77, villagers: [] })).revision, 1);
+    const list = await first.handlers.get("chibi.add")({ name: "Miku", style: "miku" });
+    assert.deepEqual(list, [{ name: "Miku", style: "miku" }]);
+    assert.deepEqual(await first.handlers.get("chibi.add")({ name: "Miku Nakano", style: "miku" }),
+      [{ name: "Miku Nakano", style: "miku" }]);
+    await assert.rejects(first.handlers.get("chibi.add")({ style: "../escape" }), /Invalid chibi style/);
+
+    const second = memoryContext(dataDir);
+    await backend.activate(second.ctx);
+    const life = await second.handlers.get("life.get")();
+    assert.equal(life.wallet, 77);
+    assert.equal(life.revision, 1);
+    await assert.rejects(second.handlers.get("life.set")({ wallet: 1, revision: 0 }), /revision conflict/);
+    assert.equal((await second.handlers.get("life.set")({ wallet: 88, revision: 1 })).revision, 2);
+    assert.deepEqual(await second.handlers.get("chibi.list")(), [{ name: "Miku Nakano", style: "miku" }]);
+    assert.deepEqual(await second.handlers.get("chibi.remove")({ style: "miku" }), []);
+
+    // A corrupt file is ignored rather than applied to the game core.
+    await writeFile(join(dataDir, "life.json"), "{not json", "utf8");
+    assert.equal(await second.handlers.get("life.get")(), null);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("life.json round-trips a real WASM snapshot without losing zero needs", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "teto-buddy-wasm-life-"));
+  const { handlers, ctx } = memoryContext(dataDir);
+  try {
+    await backend.activate(ctx);
+    const bytes = await readFile(new URL("../src/assets/game-core.wasm", import.meta.url));
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    const game = new GameCore(instance.exports);
+    game.init(4242);
+    game.addVillager(0, 0);
+    game.addVillager(1, 0);
+    game.exports.set_wallet(31);
+    game.exports.set_day(20261210);
+    game.exports.set_day_petals(6);
+    game.exports.set_levels_paid(2);
+    game.exports.set_stamps(1);
+    game.exports.set_inventory(0, 2);
+    game.exports.set_needs(0, 0, 0, 0);
+    game.exports.set_bond(0, 0);
+    game.exports.set_needs(1, 41, 52, 63);
+    game.exports.set_equipment(0, 0, 5);
+    game.exports.set_placement(0, 0, 0);
+    game.exports.set_visitor(1, 2);
+    const snapshot = game.snapshot();
+
+    assert.equal((await handlers.get("life.set")(snapshot)).revision, 1);
+    const loaded = await handlers.get("life.get")();
+    assert.equal(loaded.revision, 1);
+    assert.equal(loaded.wallet, snapshot.wallet);
+    assert.equal(loaded.dayPetals, snapshot.dayPetals);
+    assert.equal(loaded.levelsPaid, snapshot.levelsPaid);
+    assert.deepEqual(loaded.inventory, snapshot.inventory);
+    assert.equal(loaded.villagers[0].energy, 0);
+
+    const restored = new GameCore(instance.exports);
+    assert.equal(restored.restore(loaded), true);
+    assert.equal(restored.wallet, 31);
+    assert.equal(restored.dayPetals, 6);
+    assert.equal(restored.levelsPaid, 2);
+    assert.equal(restored.energy(0), 0);
+    assert.equal(restored.fullness(0), 0);
+    assert.equal(restored.social(0), 0);
+    assert.equal(restored.energy(1), 41);
+    assert.equal(restored.equipment(0, 0), 5);
+    assert.equal(restored.placement(0, 0), 0);
+    assert.equal(restored.visitorStatus, 1);
+    assert.equal(restored.visitorRequest, 2);
+
+    // Saving the object returned by life.get is revision-safe.
+    assert.equal((await handlers.get("life.set")({ ...loaded, revision: loaded.revision })).revision, 2);
+  } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
 });

@@ -62,11 +62,11 @@ if (await exists(join(root, "src/stage3d.js"))) {
   });
 }
 
-if (await exists(join(root, "src/haven.js"))) {
+if (await exists(join(root, "src/model-library.js"))) {
   await build({
     ...common,
-    entryPoints: [join(root, "src/haven.js")],
-    outfile: join(dist, "assets/haven.js"),
+    entryPoints: [join(root, "src/model-library.js")],
+    outfile: join(dist, "assets/model-library.js"),
     format: "esm",
     platform: "browser",
     target: ["chrome122"],

@@ -1,143 +1,73 @@
 # Teto Study Buddy
 
-A standalone, personal-use [LearnHarness](https://learnharness.ai) companion for **Kasane Teto**.
+A local LearnHarness companion. Teto reads the current teaching or practice material inline, highlights each sentence as it is spoken, and can use a different VRM/GLB model in the floating companion circle.
 
-Teto sits beside the lesson in a real VRM model, reads the current teaching/practice material aloud in English through a local RVC voice, and highlights each sentence as it is spoken.
+There is no full reader and no Chibi Haven village. Reading happens inline. The only 3D companion surface is the circular floating model.
 
-## What this is
+## Features
 
-- **Character:** Kasane Teto Voicepeak v1.0 VRM, loaded with three-vrm. Humanoid rig, MToon materials, expressions, blink, and `aa` lip-sync.
-- **Voice:** [Fish Audio](https://fish.audio) cloud TTS with a community Teto voice (default, free `s3-pro-free` model), or the local Teto RVC v2 model over Edge English TTS.
-- **Inline reader:** complete block-aware sentence highlighting, prefetch, pause/resume, speed control, click-any-word jumping, and automatic reading of every new prompt (teaching, practice and probe phases). There is no separate full reader.
-- **Companion:** a small always-on Teto head in the corner. It lip-syncs with the voice, can be dragged anywhere, and pauses/resumes when clicked. Double-click opens **Chibi Haven**.
-- **Chibi Haven:** an on-page 3D home for arbitrary rigged VRM/GLB companions. Each imported model gets its own cottage, wanders the village, can be called, played with, sent home, and selected as the lesson companion.
-- **Progression:** local reading XP, levels and titles using the [MEE6-style curve](https://github.com/Mee6/Mee6-documentation/blob/master/docs/levels_xp.md), with a daily streak bonus. Everything is stored in the LearnHarness profile; no model calls or network.
-- **No Uma catalog, no Uma assets, no Special Week demo.** This project is Teto-only. The old Uma project is left untouched in `../uma-study-buddy`.
+- **Inline reading:** click a paragraph or sentence to start; Teto highlights the sentence and the current word. There is no separate reader window.
+- **Voice:** Fish Audio by default, with Edge, RVC and GPT-SoVITS options in Settings.
+- **Companion circle:** shows the built-in Teto portrait, an imported VRM head, or a GLB model. Drag to move, click to pause/continue, double-click to change the model.
+- **Model library:** search a curated library of 3D models and install one in one click — no searching the web or manually finding files. Models are saved locally.
+- **Import:** use the library's **Import VRM / GLB** control for a local file.
+- **Leveling:** reading XP, levels, titles and daily streaks using the MEE6-style curve. The current level/title is shown on the home view and the companion badge.
+- **Local only:** no cloud save, no remote profile, no model marketplace account.
 
-## Install
+## Model library sources
 
-The plugin is installed at:
+The built-in searchable library links directly to permissively licensed, browser-fetchable models:
 
-```text
-~/.config/LearnHarness/data/plugins/teto-study-buddy/dist
-```
+- [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) — CC0, Kay Lousberg (Knight, Mage, Rogue, Barbarian, Hooded Rogue)
+- [RobotExpressive](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/RobotExpressive) — CC0, Tomás Laulhé / Don McCurdy
+- [Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) — CC0 model, CC-BY 4.0 rig/animation
+- [Poly Pizza](https://poly.pizza) — Mako (CC0, Quaternius), Chibi Witch (CC0, AliceCassie), Lowpoly Chibi (CC BY 3.0, mehreen1919)
 
-To build and install it yourself:
+Licence and credit are shown on every library card. Imported files stay in the plugin's local data directory (`haven/` and the browser asset store).
+
+## Install / update
 
 ```sh
 cd teto-study-buddy
-npm install --cache ./.npm-cache
+npm test
 npm run build
-node scripts/install-local.mjs "$HOME/.config/LearnHarness/data/plugins"
+node scripts/install-local.mjs ~/.config/LearnHarness/data/plugins
+# restart LearnHarness
 ```
 
-Then enable **Teto Study Buddy** in **Settings → Community plugins** and restart LearnHarness.
-
-> The old `uma-study-buddy` plugin should be disabled so two reader actions do not appear. Its project folder is untouched.
-
-## Fish Audio voice (default)
-
-1. Create an API key at <https://fish.audio/app/api-keys>.
-2. In LearnHarness open **Settings → Teto Study Buddy → Voice setup**, paste the key under **Fish Audio** and press **Save key**.
-   The key is stored only in the plugin's data folder (`data/fish.json`, mode 600) and is never sent back to the page. A `FISH_API_KEY` environment variable also works.
-3. Pick a voice with **Search voices** (default: `a3b3f0a9c49340bd8fa722d83c81cb08`, "teto", English) and press **Test voice**.
-
-Notes, from the [Fish Audio docs](https://docs.fish.audio):
-
-- The model is sent in the `model` header. Only `s3-pro-free`, `s3-pro`, `s2.1-pro` and `drama-3` are allowed, because Fish quietly bills an unknown header as `s2.1-pro`. `s3-pro-free` is $0 under fair-use limits; the others cost API credit.
-- S3 Pro reads `[text]` as a delivery direction and skips it, so square brackets in lessons are sent as parentheses.
-- 429 and 5xx are retried twice with backoff; at most 3 requests run at once (pay-as-you-go allows 5). Any other failure falls back to Edge for that sentence and is not cached.
-
-## Start the local RVC voice (optional)
-
-The RVC voice runs as a supervised user service:
+For the Antigravity profile installed here:
 
 ```sh
-systemctl --user enable --now teto-rvc.service
+node scripts/install-local.mjs ../learnharness-run/data/plugins
 ```
 
-Check it with:
+Then enable **Teto Study Buddy** in Settings → Community plugins and restart LearnHarness.
 
-```sh
-curl http://127.0.0.1:5052/health
+## Using it
+
+- Click a paragraph in a teaching/practice chat to start reading.
+- Drag the circular companion to move it; click to pause/continue.
+- Double-click the companion (or use **Change companion model** on the home view) to open the model library.
+- Search for `knight`, `fox`, `robot`, `chibi`, etc.; press **Install**; the circle swaps to that model.
+- **Use** under Installed switches back to a saved model or the built-in Teto portrait.
+- **Import VRM / GLB** installs a local file and applies it.
+- The level/title/streak stays on the home view and the companion badge; reading XP updates it without a reload.
+
+## Files
+
+```
+src/main.js             activation, inline reading, companion, model library
+src/model-library.js    searchable/installable companion model dialog
+src/floating-head.js    circular companion stage and drag/click behavior
+src/stage3d.js          VRM/GLB stage
+src/inline-reader.js    CSS Custom Highlight API reader
+src/reading-plan.js     exact DOM ranges and sentence/word plans
+src/backend.cjs         TTS, voice references, model storage
+src/reader/             settings, assets, progress
 ```
 
-The service warms the model at startup, so the first real sentence is not paying the lazy HuBERT load. Manual startup is still available with `./scripts/start-teto.sh`, but do not run it while the service owns port 5052.
+## Notes
 
-Then open a teaching/practice session. Teto reads every new prompt automatically, including probe prompts, and highlights the corresponding rendered block(s) as she speaks. You can still press **Read with Teto** to (re)start manually. You should see the small chibi in the corner with her level badge, plus:
-
-- `Cloned voice · RVC`
-- `Reading aloud`
-
-Double-click the chibi for **Chibi Haven**, or use the button on the plugin home view. Import VRM/GLB models there; select a companion and press **Use in lesson** to replace the on-page model. The separate full reader has been removed.
-
-If the server is not running, the plugin falls back to Edge TTS.
-
-On this CPU-only machine, a typical sentence takes roughly 10–16 seconds to synthesize (about 1.3–2× its spoken duration), and the first sentence after clicking is usually 10–20 seconds. The narrator prefetches the next three sentences and caches repeats, so normal lessons stay continuous; long sentences and heavy CPU load can still leave gaps.
-
-## Voice notes
-
-- The RVC model and the official Teto English UTAU bank are downloaded locally, not bundled.
-- The UTAU bank is **not** a text-to-speech engine. It is not bundled; the simple phoneme renderer was not intelligible enough for full narration. Reactions remain a later step. For reading, use RVC.
-
-See [docs/TETO.md](docs/TETO.md) for model/voice details and licensing.
-
-## Controls
-
-- **Read with Teto** in the teaching/practice top bar, or `Ctrl/Cmd+Shift+U`.
-- **Question prompts:** when a question/recall card appears (including one opened from the dock), Teto reads the prompt itself and not your answer, verdict or thinking. This also applies to **Read with Teto**.
-- **Automatic reading:** new prompts — including probe prompts — start on their own after the turn settles. Turn off **Read each new prompt automatically (including probes)** in settings to disable this.
-- **Start position:** scroll so the paragraph you want is at the top of the lesson, then press **Read with Teto**. While she is reading, click any word in a rendered lesson block or question prompt to start from that word; clicking whitespace starts at the beginning of the block. The highlighter is block-indexed, so lists, repeated lines and line breaks cannot shift it to another paragraph.
-- **Keyboard shortcuts:** `Alt+P` pause / resume, `Alt+K` / `Alt+J` previous / next sentence, `Alt+H` / `Alt+L` back / forward three words, `Alt+R` replay the current sentence. These are plugin actions, so they can be rebound in **Settings → Keyboard shortcuts**.
-- **Companion:** drag to move; click to pause/resume; double-click for **Chibi Haven**; `Shift+Enter` opens the haven too.
-- **Chibi Haven:** drag to orbit, scroll to zoom, click a companion to select it. **Call**, **Play**, **Go home**, and **Use in lesson** are in the selected card. **Add model** accepts `.vrm` and `.glb`.
-- **XP / levels:** each completed sentence earns a few XP, finishing a passage earns a bonus, and the first read of the day pays a streak bonus. The badge under the companion shows level and progress.
-- **Character** opens model/clip import; **Voice** switches between Fish Audio, Edge, RVC, and GPT-SoVITS, and holds the Fish Audio key and voice search; **Cheer me on** uses reaction clips when installed.
-
-## Project layout
-
-```text
-manifest.json            plugin identity (teto-study-buddy)
-src/main.js              activation, action, companion wiring, settings
-src/floating-head.js     draggable companion (VRM/GLB full body for imports)
-src/haven.js             Chibi Haven three.js village
-src/reading-plan.js      exact DOM reading units/ranges
-src/inline-reader.js     block-aware sentence highlighting
-src/reader/progress.js   local XP, levels, titles and streaks
-src/backend.cjs          Edge/RVC/GPT-SoVITS TTS + cache
-src/reader/              reader, narration, stage adapters, dialogs
-src/stage3d.js           three.js GLTF/VRM/MMD stage bundle
-src/assets/teto/         Teto catalog, VRM, icon
-scripts/rvc_server.py    localhost RVC conversion server
-scripts/start-teto.sh    starts the Teto voice server
-docs/TETO.md             Teto assets, setup, licensing
-```
-
-## Licence / credits
-
-Plugin code is MIT. The Teto VRM is **CC-BY-SA 4.0 by Fahmi4869** and is included with attribution; do not use it to train AI or for NFTs. The RVC model, UTAU bank, and any game assets are not included in `dist/` and are for personal use only. See [THIRD-PARTY.md](THIRD-PARTY.md).
-
-
-## WASM game core
-
-`src/game-core/lib.rs` is compiled to `src/assets/game-core.wasm` with:
-
-```sh
-npm run build:wasm
-```
-
-The WASM core owns the Chibi Haven wallet, study petals, shop purchases, companion needs/moods, movement and chapter state. The plugin UI, lesson highlighting, voice and host integration remain DOM/JS because LearnHarness plugin surfaces are DOM modules; the 3D renderer remains three.js/WebGL. Rebuild the WASM with `npm run build:wasm` after changing the Rust core.
-
-## Chibi Haven life-sim
-
-The village is a small local life-sim:
-
-- **Page Petals (✿)** are earned by completing reading sentences, levels and streaks. Repeats and the daily cap are guarded in WASM.
-- **Shop:** 18 items across furniture, clothing, food, toys and decor.
-- **Bag:** place furniture/decor/toys in nine cottage anchors, equip clothing, feed or gift items.
-- **Care:** call, talk, play, nap and feed each companion; energy, fullness, social, mood, comfort and bond are simulated in the WASM core.
-- **Visitors:** one deterministic daily visitor request; completing it grants a stamp and an item, never currency.
-- **Chapters:** five chapters unlock from placements, comfort, residents and visitor stamps.
-- **Local save:** `life.json` in the plugin data directory. No network, no cloud, no LLM dialogue.
-
-The 3D village, companion models, houses and decoration props are rendered with three.js/WebGL; the DOM supplies the shop, bag, care and visitor panels.
+- Teto's character rights belong to their respective holders. The bundled VRM is CC-BY-SA 4.0 by Fahmi4869; see `THIRD-PARTY.md`.
+- Do not redistribute the RVC model or voicebank.
+- Model library downloads need network access; imported/saved models then work offline.

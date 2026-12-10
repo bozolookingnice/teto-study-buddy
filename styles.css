@@ -722,24 +722,27 @@
   --teto-accent: var(--haven-accent, #e05a6b);
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  min-height: calc(100vh - 120px);
-  padding: 18px;
-  border-radius: 22px;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 12px;
+  border-radius: 18px;
   background:
     radial-gradient(circle at 10% 0%, color-mix(in srgb, var(--haven-accent, #e05a6b) 10%, transparent), transparent 38%),
     var(--background, #fffaf5);
   color: var(--foreground, #2c2530);
 }
-.teto-haven__bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 0 4px; }
-.teto-haven__eyebrow { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; opacity: .55; }
-.teto-haven__title { margin: 2px 0 0; font-size: clamp(22px, 3vw, 34px); letter-spacing: -.02em; }
-.teto-haven__tools { display: flex; align-items: center; gap: 10px; }
+.teto-haven__bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; flex-wrap: wrap; flex: 0 0 auto; }
+.teto-haven__eyebrow { font-size: 9px; letter-spacing: .12em; text-transform: uppercase; opacity: .5; white-space: nowrap; }
+.teto-haven__title { margin: 0; font-size: clamp(20px, 3vw, 28px); letter-spacing: -.02em; white-space: nowrap; }
+.teto-haven__tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .teto-haven__count { font-size: 12px; opacity: .6; white-space: nowrap; }
 .teto-haven__world {
   position: relative;
-  flex: 1;
-  min-height: 540px;
+  flex: 1 1 auto;
+  min-height: 220px;
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--haven-accent, #e05a6b) 22%, transparent);
@@ -905,3 +908,92 @@
 .teto-haven__slot em { font-style: normal; opacity: .65; }
 .teto-haven__slot button { border: 0; background: transparent; font: inherit; font-size: 10px; cursor: pointer; color: inherit; opacity: .7; }
 .teto-haven__equipment { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; font-size: 10px; opacity: .65; }
+
+.teto-haven__level {
+  padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: color-mix(in srgb, var(--haven-accent, #e05a6b) 12%, transparent);
+  color: color-mix(in srgb, var(--haven-accent, #e05a6b) 55%, #2c2530);
+  white-space: nowrap;
+}
+.teto-haven__chibis {
+  position: fixed; right: 16px; bottom: 16px; z-index: 9;
+  width: min(460px, calc(100% - 32px)); max-height: min(560px, calc(100% - 32px));
+  overflow: auto; padding: 14px; border-radius: 18px;
+  background: color-mix(in srgb, var(--background, #fffaf5) 94%, #fff 6%);
+  color: var(--foreground, #2c2530);
+  border: 1px solid color-mix(in srgb, var(--haven-accent, #e05a6b) 24%, transparent);
+  box-shadow: 0 20px 60px rgba(40, 24, 36, .22);
+}
+.teto-haven__chibi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.teto-haven__chibi-card {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px; border-radius: 12px; font-size: 12px;
+  background: color-mix(in srgb, var(--background, #fffaf5) 88%, #000 12%);
+  border: 1px solid color-mix(in srgb, var(--haven-accent, #e05a6b) 14%, transparent);
+}
+.teto-haven__chibi-card em { font-style: normal; font-size: 10px; opacity: .55; }
+.teto-haven__chibi-dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255,255,255,.55); }
+.teto-haven__chibi-card button {
+  margin-top: 4px; border: 1px solid color-mix(in srgb, var(--haven-accent, #e05a6b) 35%, transparent);
+  background: transparent; border-radius: 999px; padding: 4px 8px; font: inherit; font-size: 11px; cursor: pointer; color: inherit;
+}
+.teto-haven__chibi-card button:disabled { opacity: .4; cursor: default; }
+.teto-haven__inv-row { font-size: 11.5px; }
+
+
+.teto-haven__tools .teto-btn,
+.teto-haven__tools .teto-btn--ghost {
+  padding: 5px 8px; font-size: 11px; border-radius: 999px;
+}
+.teto-haven__wallet, .teto-haven__level, .teto-haven__chapter, .teto-haven__count {
+  font-size: 10.5px; padding: 4px 8px;
+}
+.teto-haven__chapter-card { top: 10px; left: 10px; }
+.teto-haven__visitor { top: 42px; left: 10px; }
+.teto-haven__hint { left: 10px; bottom: 8px; font-size: 10px; }
+
+/* 2D painted world behind the transparent 3D character canvas. */
+.teto-haven__backdrop {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: block; z-index: 0;
+}
+.teto-haven__canvas { z-index: 1; }
+
+.teto-haven__search {
+  width: 100%; box-sizing: border-box; margin: 0 0 9px; padding: 8px 11px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--haven-accent, #e05a6b) 24%, transparent);
+  background: color-mix(in srgb, var(--background, #fffaf5) 88%, #000 12%);
+  color: inherit; font: inherit; font-size: 12px; outline: none;
+}
+.teto-haven__search:focus { border-color: var(--haven-accent, #e05a6b); }
+.teto-haven__chibi-card small { font-size: 9px; opacity: .45; }
+body:has(.teto-haven) .teto-chibi { display: none !important; }
+
+/* Compact Diarchy-style village header; the host already owns the page title. */
+.teto-haven__intro { min-width: 110px; }
+.teto-haven__eyebrow { font-size: 9px; letter-spacing: .12em; text-transform: uppercase; opacity: .48; }
+.teto-haven__bar { min-height: 38px; }
+.teto-haven__world { min-height: 260px; }
+.teto-haven__visitor {
+  background: rgba(31, 24, 33, .78); color: #fff8f2;
+  border-color: rgba(255, 255, 255, .14); backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(20, 12, 20, .22);
+}
+.teto-haven__visitor button { color: inherit; border-color: rgba(255,255,255,.3); }
+.teto-haven__chapter-card {
+  background: rgba(31, 24, 33, .62); color: #fff8f2;
+}
+
+/* Companion model library dialog */
+.teto-models { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 82vw); }
+.teto-models__head strong { display: block; font-size: 15px; }
+.teto-models__head span { display: block; font-size: 11px; opacity: .55; margin-top: 2px; }
+.teto-models__search { width: 100%; box-sizing: border-box; padding: 8px 11px; border-radius: 999px; border: 1px solid rgba(120, 95, 110, .25); background: rgba(255,255,255,.06); color: inherit; font: inherit; font-size: 12px; }
+.teto-models__section h3 { margin: 4px 0; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; opacity: .55; }
+.teto-models__list { display: flex; flex-direction: column; gap: 5px; max-height: 180px; overflow: auto; }
+.teto-models__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 9px; border-radius: 10px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07); font-size: 12px; }
+.teto-models__row strong { display: block; }
+.teto-models__row em { font-style: normal; font-size: 10px; opacity: .5; }
+.teto-models__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11px; opacity: .9; }
+.teto-models__empty { font-size: 11px; opacity: .55; margin: 0; }
+
+.teto-home__level { margin-top: 8px; font-size: 11px; opacity: .65; }

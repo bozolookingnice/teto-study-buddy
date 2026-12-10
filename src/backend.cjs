@@ -93,9 +93,21 @@ function mimeForKind(kind) {
 
 async function atomicWrite(file, bytes) {
   const temp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  let handle = null;
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  await fsp.writeFile(temp, bytes);
-  await fsp.rename(temp, file);
+  try {
+    handle = await fsp.open(temp, "w", 0o600);
+    await handle.writeFile(bytes);
+    // Flush before rename so a crash cannot leave a renamed but empty file.
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fsp.rename(temp, file);
+  } catch (error) {
+    if (handle) await handle.close().catch(() => {});
+    await fsp.rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 async function readJson(file, fallback) {
@@ -105,6 +117,112 @@ async function readJson(file, fallback) {
     if (error && error.code === "ENOENT") return fallback;
     throw error;
   }
+}
+
+const LIFE_VERSION = 1;
+const LIFE_MAX_BYTES = 64 * 1024;
+const LIFE_MAX_VILLAGERS = 8;
+const LIFE_MAX_ITEMS = 18;
+const LIFE_MAX_PLACEMENTS = 9;
+const LIFE_MAX_EQUIPMENT = 4;
+
+function boundedInteger(value, max, fallback = 0) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(0, Math.min(max, Math.floor(number)));
+}
+
+function boundedUnit(value, fallback = 0) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.max(0, Math.min(100, number));
+}
+
+function itemIndex(value) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < -1 || number >= LIFE_MAX_ITEMS) return -1;
+  return number;
+}
+
+/**
+ * Validate and normalize the WASM snapshot stored in `life.json`.
+ *
+ * The shape is deliberately narrow: unknown fields disappear, every number is
+ * finite/clamped, and arrays are bounded. A malformed object is rejected so a
+ * corrupt file can never be applied to the game core.
+ */
+function normalizeLifeState(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("Invalid life state.");
+  }
+  if (input.version !== undefined && Number(input.version) !== LIFE_VERSION) {
+    throw new Error("Unsupported life state version.");
+  }
+  if (input.villagers !== undefined && !Array.isArray(input.villagers)) {
+    throw new Error("Invalid life villagers.");
+  }
+  if (input.inventory !== undefined && !Array.isArray(input.inventory)) {
+    throw new Error("Invalid life inventory.");
+  }
+
+  const villagers = (Array.isArray(input.villagers) ? input.villagers : [])
+    .slice(0, LIFE_MAX_VILLAGERS)
+    .map((villager) => {
+      if (!villager || typeof villager !== "object" || Array.isArray(villager)) {
+        throw new Error("Invalid life villager.");
+      }
+      const placements = Array.from({ length: LIFE_MAX_PLACEMENTS }, (_, slot) =>
+        itemIndex(villager.placements?.[slot]));
+      const equipment = Array.from({ length: LIFE_MAX_EQUIPMENT }, (_, slot) =>
+        itemIndex(villager.equipment?.[slot]));
+      return {
+        energy: boundedUnit(villager.energy, 0),
+        fullness: boundedUnit(villager.fullness, 0),
+        social: boundedUnit(villager.social, 0),
+        bond: boundedUnit(villager.bond, 0),
+        placements,
+        equipment,
+      };
+    });
+  const inventory = Array.from({ length: LIFE_MAX_ITEMS }, (_, item) =>
+    boundedInteger(input.inventory?.[item], 1_000_000));
+
+  return {
+    version: LIFE_VERSION,
+    wallet: boundedInteger(input.wallet, 1_000_000_000),
+    dayPetals: boundedInteger(input.dayPetals, 1_000_000),
+    levelsPaid: boundedInteger(input.levelsPaid, 10_000),
+    day: boundedInteger(input.day, 99_991_231),
+    visitorStatus: boundedInteger(input.visitorStatus, 2),
+    visitorRequest: boundedInteger(input.visitorRequest, 3),
+    stamps: boundedInteger(input.stamps, 1_000_000),
+    villagers,
+    inventory,
+  };
+}
+
+function normalizeChibiStyle(value) {
+  const style = String(value ?? "").trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9._-]{0,31}$/u.test(style) ? style : "";
+}
+
+function normalizeChibiName(value, style) {
+  const name = String(value ?? "").trim().replace(/\s+/gu, " ").slice(0, 80);
+  return name || style;
+}
+
+function normalizeChibiList(input) {
+  if (!Array.isArray(input)) return [];
+  const result = [];
+  const seen = new Set();
+  for (const entry of input.slice(0, 32)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const style = normalizeChibiStyle(entry.style);
+    if (!style || seen.has(style)) continue;
+    seen.add(style);
+    result.push({ name: normalizeChibiName(entry.name, style), style });
+  }
+  return result;
 }
 
 function loopbackUrl(value) {
@@ -448,20 +566,122 @@ exports.activate = async function activate(ctx) {
 
   const lifeFile = path.join(dataDir, "life.json");
   let lifeWrite = Promise.resolve();
+  let lifeRevision = 0;
+  let lifeRevisionKnown = false;
+
+  const readLife = async () => {
+    try {
+      const value = await readJson(lifeFile, null);
+      if (value === null) return null;
+      const revision = boundedInteger(value.revision, Number.MAX_SAFE_INTEGER);
+      const state = normalizeLifeState(value);
+      lifeRevision = revision;
+      lifeRevisionKnown = true;
+      return { ...state, revision };
+    } catch (error) {
+      if (error && error.code === "ENOENT") return null;
+      // A truncated/corrupt save is treated as no save rather than crashing
+      // the plugin; the WASM core starts from a clean day.
+      return null;
+    }
+  };
+
+  const ensureLifeRevision = async () => {
+    if (!lifeRevisionKnown) {
+      const saved = await readLife();
+      if (!saved) {
+        lifeRevision = 0;
+        lifeRevisionKnown = true;
+      }
+    }
+    return lifeRevision;
+  };
+
   ctx.handle("life.get", async () => {
     abortIfNeeded(ctx.signal);
-    const value = await readJson(lifeFile, null);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    await lifeWrite.catch(() => {});
+    return readLife();
   });
   ctx.handle("life.set", async (input) => {
     abortIfNeeded(ctx.signal);
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid life state.");
-    const body = JSON.stringify(input, null, 2) + "\n";
-    if (Buffer.byteLength(body) > 64 * 1024) throw new Error("Life state is too large.");
-    const write = lifeWrite.then(() => atomicWrite(lifeFile, Buffer.from(body, "utf8")));
+    let rawBytes;
+    try { rawBytes = Buffer.byteLength(JSON.stringify(input), "utf8"); }
+    catch { throw new Error("Invalid life state."); }
+    if (rawBytes > LIFE_MAX_BYTES) throw new Error("Life state is too large.");
+    const state = normalizeLifeState(input);
+    let requestedRevision;
+    if (input.revision !== undefined && input.revision !== null) {
+      const revision = Number(input.revision);
+      if (!Number.isInteger(revision) || revision < 0) throw new Error("Invalid life revision.");
+      requestedRevision = revision;
+    }
+    const write = lifeWrite.then(async () => {
+      const current = await ensureLifeRevision();
+      if (requestedRevision !== undefined && requestedRevision !== current) {
+        const error = new Error(`Life state revision conflict (expected ${current}, received ${requestedRevision}).`);
+        error.code = "LIFE_REVISION_CONFLICT";
+        throw error;
+      }
+      const nextRevision = current + 1;
+      const payload = { ...state, revision: nextRevision };
+      const body = JSON.stringify(payload, null, 2) + "\n";
+      if (Buffer.byteLength(body) > LIFE_MAX_BYTES) throw new Error("Life state is too large.");
+      await atomicWrite(lifeFile, Buffer.from(body, "utf8"));
+      lifeRevision = nextRevision;
+      lifeRevisionKnown = true;
+      return nextRevision;
+    });
     lifeWrite = write.catch(() => {});
-    await write;
-    return { ok: true };
+    const revision = await write;
+    return { ok: true, revision };
+  });
+
+  // Generated chibis are style ids, not model files: the library stays a tiny
+  // JSON list so adding one never needs a Blob or a multi-megabyte upload.
+  const chibisFile = path.join(dataDir, "chibis.json");
+  let chibisWrite = Promise.resolve();
+  const readChibis = async () => {
+    try {
+      const value = await readJson(chibisFile, { version: 1, chibis: [] });
+      if (!value || value.version !== 1) return [];
+      return normalizeChibiList(value.chibis);
+    } catch {
+      return [];
+    }
+  };
+  const writeChibis = async (chibis) => {
+    const body = JSON.stringify({ version: 1, chibis: normalizeChibiList(chibis) }, null, 2) + "\n";
+    await atomicWrite(chibisFile, Buffer.from(body, "utf8"));
+    return normalizeChibiList(chibis);
+  };
+  ctx.handle("chibi.list", async () => {
+    abortIfNeeded(ctx.signal);
+    await chibisWrite.catch(() => {});
+    return readChibis();
+  });
+  ctx.handle("chibi.add", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const style = normalizeChibiStyle(input && input.style);
+    if (!style) throw new Error("Invalid chibi style.");
+    const name = normalizeChibiName(input && input.name, style);
+    const write = chibisWrite.then(async () => {
+      const current = await readChibis();
+      return writeChibis([...current.filter((entry) => entry.style !== style), { name, style }]);
+    });
+    chibisWrite = write.catch(() => {});
+    return write;
+  });
+  ctx.handle("chibi.remove", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const style = normalizeChibiStyle(input && input.style);
+    if (!style) throw new Error("Invalid chibi style.");
+    const write = chibisWrite.then(async () => {
+      const current = await readChibis();
+      return writeChibis(current.filter((entry) => entry.style !== style));
+    });
+    chibisWrite = write.catch(() => {});
+    return write;
   });
 
   ctx.handle("haven.list", async () => {

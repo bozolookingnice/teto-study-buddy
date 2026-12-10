@@ -6,9 +6,10 @@
  * code fences are removed and LaTeX is turned into words. The rendered lesson
  * therefore rarely matches a spoken sentence character-for-character, and a
  * sentence is usually split across several text nodes (bold spans, inline
- * code, KaTeX). Anchoring searches every rendered passage by a compact
- * alphanumeric projection, then expands to whole matching blocks so a spoken
- * sentence never highlights only half of what the learner can see.
+ * code, KaTeX). The reading plan normally supplies the exact Range, and the
+ * search fallback below still expands a compact alphanumeric match to a whole
+ * rendered block. Code is skipped and hidden KaTeX MathML is ignored so the
+ * search does not see the same equation twice.
  */
 
 const SENTENCE_HIGHLIGHT = "teto-reading-sentence";
@@ -19,8 +20,10 @@ const PROMPT_SELECTOR = ".mb-3.font-medium";
 const TRANSCRIPT_SELECTOR = ".lh-transcript-column";
 const BLOCK_SELECTOR = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,figcaption";
 
-const WORD_CHAR = /[\p{L}\p{N}]/u;
-const SKIPPED_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION"]);
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+const SKIPPED_TAGS = new Set([
+  "SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION", "PRE", "CODE",
+]);
 
 const STOPWORDS = new Set([
   "the", "and", "that", "with", "for", "from", "this", "these", "those", "then", "than",
@@ -44,8 +47,33 @@ function visible(element) {
 
 function isSkipped(element) {
   if (!element) return true;
-  if (element.closest(".teto-reader, .teto-inline, .teto-dialog")) return true;
+  if (element.closest("pre, code, .katex-mathml, [hidden], .teto-reader, .teto-inline, .teto-dialog")) return true;
   return SKIPPED_TAGS.has(element.tagName);
+}
+
+/** True for text that belongs to a nested block inside `root`. */
+function insideNestedBlock(node, root) {
+  for (let element = node.parentElement; element && element !== root; element = element.parentElement) {
+    if (element.matches(BLOCK_SELECTOR) || element.matches("ul, ol, table")) return true;
+  }
+  return false;
+}
+
+/** True when a mixed list item/table cell owns text outside nested blocks. */
+function hasOwnText(element) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node !== element
+          && (isSkipped(node) || node.matches(BLOCK_SELECTOR) || node.matches("ul, ol, table"))) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_SKIP;
+      }
+      return node.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  return Boolean(walker.nextNode());
 }
 
 function lower(ch) {
@@ -102,6 +130,7 @@ function scanBlock(element) {
     acceptNode(node) {
       if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
       if (isSkipped(node.parentElement)) return NodeFilter.FILTER_REJECT;
+      if (insideNestedBlock(node, element)) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });
@@ -149,12 +178,22 @@ function candidateBlocks() {
   const chosen = [];
   for (const root of roots) {
     const blocks = [...root.querySelectorAll(BLOCK_SELECTOR)]
-      .filter((element) => visible(element) && element.textContent.trim());
-    // Prefer leaf blocks: `li > p` would otherwise scan the same text twice.
-    const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(BLOCK_SELECTOR)));
+      .filter((element) => visible(element) && element.textContent.trim() && !isSkipped(element));
+    // Prefer leaf blocks: `li > p` or `li > ul` would otherwise scan the same
+    // text twice. A mixed list item that owns intro text is kept because
+    // scanBlock skips its nested list. Roots are deduped because a prompt can
+    // also be in a passage.
+    const leaves = blocks.filter((element) => {
+      const nested = [...element.children].some((child) =>
+        child.matches(BLOCK_SELECTOR) || child.matches("ul, ol, table"));
+      return !nested || hasOwnText(element);
+    });
     chosen.push(...(leaves.length ? leaves : (blocks.length ? blocks : [root])));
   }
-  return chosen.map(scanBlock).filter((block) => block.chars.length > 0).sort(documentOrder);
+  return [...new Set(chosen)]
+    .map(scanBlock)
+    .filter((block) => block.chars.length > 0)
+    .sort(documentOrder);
 }
 
 function rangeBetween(start, end) {
@@ -278,7 +317,7 @@ function fuzzyLocation(sentence, anchor = null) {
   return { block: best.block, exact: false, range, ranges: [range], element: best.block.element };
 }
 
-function findText(sentence, anchor = null) {
+function findText(sentence, anchor = null, previous = null) {
   const needle = compact(sentence);
   if (!needle) return null;
   const blocks = candidateBlocks();
@@ -293,6 +332,13 @@ function findText(sentence, anchor = null) {
     }
   }
   if (matches.length) {
+    // Repeated identical sentences: prefer the next occurrence in the same
+    // block instead of returning the first one forever.
+    if (previous?.element?.isConnected && Number.isFinite(previous.at)) {
+      const later = matches.find((loc) =>
+        loc.element === previous.element && loc.at > previous.at);
+      if (later) return later;
+    }
     if (anchor?.isConnected) {
       const after = matches.find((loc) => loc.element === anchor
         || (anchor.compareDocumentPosition(loc.element) & Node.DOCUMENT_POSITION_FOLLOWING));
@@ -303,14 +349,50 @@ function findText(sentence, anchor = null) {
   return fuzzyLocation(sentence, anchor);
 }
 
+/**
+ * Keep only word Ranges that belong to this unit. A stale or reused whole-
+ * paragraph word list must not make the word timer restart at word 1 of a
+ * different sentence.
+ */
+function alignWordRanges(unit) {
+  const ranges = Array.isArray(unit?.wordRanges) ? unit.wordRanges.filter(Boolean) : [];
+  if (!ranges.length || !unit.range || typeof Range === "undefined") return ranges;
+  const aligned = ranges.filter((word) => {
+    try {
+      return unit.range.compareBoundaryPoints(Range.START_TO_START, word) <= 0
+        && unit.range.compareBoundaryPoints(Range.END_TO_END, word) >= 0;
+    } catch {
+      return true;
+    }
+  });
+  // Legacy callers can slice unit.text at a clicked word without updating the
+  // (whole-unit) word Ranges. When the spoken text is shorter than the Range
+  // list, start from the Range carrying its first word instead of word 1.
+  const wanted = compactWords(unit.text || "").map((word) => word.text);
+  if (wanted.length && wanted.length < aligned.length) {
+    const first = wanted[0];
+    const at = aligned.findIndex((word) => {
+      try { return compactWords(word.toString())[0]?.text === first; } catch { return false; }
+    });
+    if (at > 0) return aligned.slice(at);
+  }
+  return aligned;
+}
+
 /** Rendered lesson blocks currently on screen, topmost first. */
 export function visibleLessonBlocks() {
   const prompts = [...document.querySelectorAll(PROMPT_SELECTOR)]
-    .filter((element) => visible(element) && element.textContent.trim());
+    .filter((element) => visible(element) && element.textContent.trim() && !isSkipped(element));
   const blocks = [...document.querySelectorAll(`${SOURCE_SELECTOR} ${BLOCK_SELECTOR}`)]
-    .filter((element) => visible(element) && element.textContent.trim());
-  const leaves = blocks.filter((element) => ![...element.children].some((child) => child.matches(BLOCK_SELECTOR)));
-  return [...prompts, ...(leaves.length ? leaves : blocks)]
+    .filter((element) => visible(element) && element.textContent.trim()
+      && !isSkipped(element) && hasOwnText(element));
+  const leaves = blocks.filter((element) => {
+    const nested = [...element.children].some((child) =>
+      child.matches(BLOCK_SELECTOR) || child.matches("ul, ol, table"));
+    return !nested || hasOwnText(element);
+  });
+  // Dedupe: a prompt block can also be part of the source passage.
+  return [...new Set([...prompts, ...(leaves.length ? leaves : blocks)])]
     .map((element) => ({ element, rect: element.getBoundingClientRect() }))
     .filter(({ rect }) => rect.bottom > 8 && rect.top < window.innerHeight * 0.82)
     .sort((a, b) => a.rect.top - b.rect.top)
@@ -387,6 +469,7 @@ export class InlineReader {
     this.wordTimer = 0;
     this.currentWord = -1;
     this.lastElement = null;
+    this.lastMatch = null;
   }
 
   setAnchor(element) {
@@ -405,7 +488,11 @@ export class InlineReader {
   highlight(sentence, { scroll = true } = {}) {
     this.sentence = sentence;
     if (!supported()) return false;
-    const loc = findText(sentence, this.lastElement);
+    const needle = compact(sentence);
+    const previous = this.lastMatch?.needle === needle && Number.isFinite(this.lastMatch.at)
+      ? this.lastMatch
+      : null;
+    const loc = findText(sentence, this.lastElement, previous);
     // Never leave an older sentence highlighted under a sentence Teto is
     // currently speaking; a stale highlight is worse than no highlight.
     if (!loc) {
@@ -417,12 +504,14 @@ export class InlineReader {
     this.stopWords();
     this.loc = loc;
     this.lastElement = loc.element;
+    this.lastMatch = { needle, element: loc.element, at: loc.at, exact: loc.exact };
     this.words = loc.words || [];
     this.wordRanges = [];
     try {
       CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(...loc.ranges));
     } catch {
       this.loc = null;
+      this.lastMatch = null;
       this.words = [];
       return false;
     }
@@ -442,27 +531,61 @@ export class InlineReader {
     if (!supported()) return false;
     let range = unit.range;
     if (!range) {
+      // A planned unit has raw offsets. Falling back to the whole block would
+      // light up every split piece of the paragraph at once, so only legacy
+      // units without offsets may use the whole-block fallback.
+      if (Number.isFinite(unit.rawStart) || Number.isFinite(unit.rawEnd)) {
+        this.stopWords();
+        CSS.highlights.delete(SENTENCE_HIGHLIGHT);
+        this.loc = null;
+        this.lastMatch = null;
+        this.sentence = "";
+        this.words = [];
+        this.wordRanges = [];
+        return false;
+      }
       const scan = scanBlock(unit.block);
       range = wholeBlockRange(scan);
     }
     if (!range) return false;
+    const suppliedWords = Array.isArray(unit.wordRanges) ? unit.wordRanges.filter(Boolean) : [];
+    const alignedWords = alignWordRanges(unit);
+    if (range && alignedWords.length && suppliedWords.length > alignedWords.length) {
+      // A caller that sliced unit.text at a word but left the whole-unit Range
+      // still gets a Range beginning at the clicked word instead of reusing the
+      // old whole-paragraph highlight.
+      try {
+        const trimmed = document.createRange();
+        trimmed.setStart(alignedWords[0].startContainer, alignedWords[0].startOffset);
+        trimmed.setEnd(range.endContainer, range.endOffset);
+        range = trimmed;
+      } catch { /* keep the planned Range */ }
+    }
     this.stopWords();
     this.sentence = unit.text || "";
     this.lastElement = unit.block;
-    this.wordRanges = Array.isArray(unit.wordRanges) ? unit.wordRanges : [];
+    this.lastMatch = null;
+    this.wordRanges = alignedWords;
     this.words = this.wordRanges;
     this.loc = {
       block: { element: unit.block, map: [], tokens: [] },
       at: 0,
       needleLength: 0,
       exact: this.wordRanges.length > 0,
+      split: Boolean(unit.split),
       range,
       ranges: [range],
       element: unit.block,
       words: this.words,
     };
-    try { CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(range)); }
-    catch { return false; }
+    try {
+      CSS.highlights.set(SENTENCE_HIGHLIGHT, new Highlight(range));
+    } catch {
+      this.loc = null;
+      this.words = [];
+      this.wordRanges = [];
+      return false;
+    }
     if (scroll) {
       try { unit.block.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { /* ignore */ }
     }
@@ -472,6 +595,7 @@ export class InlineReader {
 
   startWords() {
     this.stopWords();
+    this.currentWord = -1;
     if (!this.loc?.exact || !this.words.length || !supported()) return;
     this.wordTimer = window.setInterval(() => this.updateWord(), 100);
   }
@@ -481,7 +605,9 @@ export class InlineReader {
     if (!this.loc?.exact || !audio || !this.words.length) return;
     const duration = Number(audio.duration) || 0;
     if (duration <= 0) return;
-    const ratio = Math.max(0, Math.min(0.999, audio.currentOffset() / duration));
+    let offset = 0;
+    try { offset = Number(audio.currentOffset()) || 0; } catch { return; }
+    const ratio = Math.max(0, Math.min(0.999, offset / duration));
     const index = Math.min(this.words.length - 1, Math.floor(ratio * this.words.length));
     if (index === this.currentWord) return;
     this.currentWord = index;
@@ -516,5 +642,6 @@ export class InlineReader {
     this.words = [];
     this.wordRanges = [];
     this.lastElement = null;
+    this.lastMatch = null;
   }
 }
