@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Teto model search harness</title>
+<link rel="stylesheet" href="./styles.css">
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: #f1e9ee;
+    background: radial-gradient(circle at 70% 40%, #43222e, #170f13 70%); height: 100vh; }
+  .host { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: grid; place-items: center; }
+  .dialog { position: fixed; left: 16px; top: 16px; width: 520px; max-width: 520px;
+    background: rgba(28, 20, 25, .92); border: 1px solid rgba(255,255,255,.1);
+    border-radius: 14px; padding: 14px; }
+  .teto-models { width: 100%; }
+  .teto-btn { border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.07);
+    color: inherit; border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 10px; cursor: pointer; }
+  .teto-btn--small { padding: 3px 8px; font-size: 9px; }
+  .teto-btn--ghost { background: transparent; }
+  .circle { position: fixed; right: 60px; top: 80px; width: 210px; height: 210px; border-radius: 50%;
+    border: 2px solid rgba(224,90,107,.7); background: radial-gradient(circle, #b04a60, #4a1f2a); }
+</style></head>
+<body>
+  <div class="circle"></div>
+  <div class="dialog" id="dialog"></div>
+  <script type="module">
+    import { openModelSelector } from "./model-library.js";
+    const dialog = document.getElementById("dialog");
+    const app = {
+      activationSignal: new AbortController().signal,
+      ctx: {
+        async call(name, input) {
+          if (name !== "models.search") throw new Error(`unknown ${name}`);
+          const url = new URL("/api/search", location.origin);
+          url.searchParams.set("q", input.query || "");
+          if (input.cursor) url.searchParams.set("cursor", input.cursor);
+          if (input.downloadable) url.searchParams.set("downloadable", "1");
+          if (input.animated) url.searchParams.set("animated", "1");
+          const response = await fetch(url);
+          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+          return response.json();
+        },
+        ui: {
+          openDialog({ title, content }) {
+            const holder = document.createElement("div");
+            const abort = new AbortController();
+            dialog.replaceChildren(holder);
+            content(holder, abort.signal);
+            return { dispose() { abort.abort(); } };
+          },
+        },
+      },
+      async setCompanionModel() {},
+      async useBuiltInCompanion() {},
+      async importHavenModel() {},
+    };
+    openModelSelector(app, { models: [] });
+  </script>
+</body></html>

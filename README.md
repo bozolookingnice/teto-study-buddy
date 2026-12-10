@@ -9,26 +9,24 @@ There is no full reader and no Chibi Haven village. Reading happens inline. The 
 - **Inline reading:** click a paragraph or sentence to start; Teto highlights the sentence and the current word. There is no separate reader window.
 - **Voice:** Fish Audio by default, with Edge, RVC and GPT-SoVITS options in Settings.
 - **Companion circle:** shows the built-in Teto portrait, an imported VRM head, or a GLB model. Drag to move, click to pause/continue, double-click to change the model.
-- **Model library:** search a curated library of 3D models and install one in one click — no searching the web or manually finding files. Models are saved locally.
+- **Model search:** the selector's search box queries Sketchfab live — type any subject and real models, previews, creators and licences come back over the Internet. Imported and installed models are saved locally.
 - **Import:** use the library's **Import VRM / GLB** control for a local file.
 - **Leveling:** reading XP, levels, titles and daily streaks using the MEE6-style curve. The current level/title is shown on the home view and the companion badge.
 - **Local only:** no cloud save, no remote profile, no model marketplace account.
 
 ## Model selector
 
-Double-click the circular companion (or use **Select model** on the home view) to open the model selector.
+Double-click the circular companion (or use **Select model** on the home view) to open the model selector. The companion circle stays visible while you choose.
 
-- Search `spongebob` to see the available fan-made SpongeBob variants:
-  - SpongeBob Classic
-  - SpongeBob Fry Cook
-  - SpongeBob Karate
-  - SpongeBob Cowboy
-- Every card shows the model's real online preview. **Install** downloads the direct GLB when the source allows it; **Open** opens the source page for the others.
-- **Built-in Teto** returns to the original portrait.
-- **Import VRM / GLB** still accepts a local file.
-- The selector is paged and fixed-size: no page or panel scrolling.
+- The search box is a live Internet search. Every query (after a short debounce, or on Enter) is sent to the plugin backend, which asks Sketchfab and returns the first 24 matches.
+- Each card carries the model's real thumbnail, its creator, its licence and **Free download** / **Animated** badges when Sketchfab reports them.
+- **Open** takes you to the model page on Sketchfab, where a free account can download the GLB; models that allow direct download are marked **Free download**.
+- The **‹ ›** pager continues the same Internet search through Sketchfab's cursors, so it is not limited to the first page.
+- Filters **All / Free downloads / Animated** are applied by the search itself, not by hiding local rows.
+- **Built-in Teto** returns to the original portrait; **Import VRM / GLB** installs a local file.
+- The selector is fixed-size: no page or panel scrolling.
 
-Sources: [Poly Pizza](https://poly.pizza/m/fNyDdkUVVd1) (CC-BY 3.0, direct GLB) and [Sketchfab](https://sketchfab.com/3d-models/low-poly-spongebob-squarepants-1788ef9b785245dd9e2a6628ad01399c) previews (Free Standard / CC Attribution; download from their pages). The SpongeBob character is copyrighted; these are third-party fan models, not official assets.
+The backend caches identical queries for five minutes, times out after ten seconds, and reports an unreachable network as a normal error with a **Try again** button. Search terms, results and previews come from [Sketchfab](https://sketchfab.com); respect each model's licence and the character rights of its owner.
 
 ## Install / update
 

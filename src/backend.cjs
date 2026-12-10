@@ -540,6 +540,121 @@ async function pruneCache(cacheDir) {
   } catch { /* cache pruning is best effort */ }
 }
 
+/* ------------------------------------------------------- online model search */
+
+// The selector's search box is a live Internet search: every keystroke (after
+// debounce) becomes a Sketchfab query through the backend, which is not bound
+// by the renderer's CORS rules. Nothing here is a fixed catalogue.
+const MODEL_SEARCH_TIMEOUT_MS = 10000;
+const MODEL_SEARCH_CACHE_MS = 5 * 60 * 1000;
+const MODEL_SEARCH_CACHE_MAX = 80;
+const MODEL_SEARCH_COUNT = 4;
+const modelSearchCache = new Map();
+
+function modelSearchText(value, limit) {
+  return String(value ?? "").replace(/\s+/gu, " ").trim().slice(0, limit);
+}
+
+function modelSearchCursor(value) {
+  const text = String(value ?? "").trim();
+  return /^[A-Za-z0-9_:.-]{1,200}$/.test(text) ? text : null;
+}
+
+function modelSearchUrl(value) {
+  try {
+    const url = new URL(String(value));
+    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+  } catch { return null; }
+}
+
+// Sketchfab returns every thumbnail size; keep the smallest one that still
+// looks sharp in the 48 px card so a 24-result page stays light.
+function modelSearchPreview(thumbnails) {
+  const images = Array.isArray(thumbnails?.images) ? thumbnails.images : [];
+  const usable = images
+    .filter((image) => typeof image?.url === "string" && Number(image.width) > 0 && modelSearchUrl(image.url))
+    .sort((a, b) => Number(a.width) - Number(b.width));
+  if (!usable.length) return null;
+  return (usable.find((image) => Number(image.width) >= 480) ?? usable[usable.length - 1]).url;
+}
+
+function normalizeSketchfabModel(item) {
+  if (!item || typeof item !== "object") return null;
+  const page = modelSearchUrl(item.viewerUrl);
+  if (!page) return null;
+  const name = modelSearchText(item.name, 120) || "Untitled model";
+  const uid = modelSearchText(item.uid, 64) || page;
+  return {
+    id: `sketchfab:${uid}`,
+    source: "Sketchfab",
+    name,
+    author: modelSearchText(item.user?.displayName ?? item.user?.username, 80) || "Unknown creator",
+    license: modelSearchText(item.license?.label, 60) || "Licence unknown",
+    preview: modelSearchPreview(item.thumbnails),
+    page,
+    directUrl: null,
+    downloadable: item.isDownloadable === true,
+    animated: Number(item.animationCount ?? 0) > 0,
+    faces: Number.isFinite(item.faceCount) ? Number(item.faceCount) : null,
+  };
+}
+
+async function sketchfabModelSearch({ query, cursor, downloadable, animated, signal }) {
+  const url = query
+    ? new URL("https://api.sketchfab.com/v3/search")
+    : new URL("https://api.sketchfab.com/v3/models");
+  url.searchParams.set("count", String(MODEL_SEARCH_COUNT));
+  if (query) {
+    url.searchParams.set("type", "models");
+    url.searchParams.set("q", query);
+  } else {
+    url.searchParams.set("sort_by", "-likeCount");
+  }
+  if (downloadable) url.searchParams.set("downloadable", "true");
+  if (animated) url.searchParams.set("animated", "true");
+  if (cursor) url.searchParams.set("cursor", cursor);
+
+  let response;
+  try {
+    response = await fetch(url, {
+      signal,
+      headers: {
+        accept: "application/json",
+        "user-agent": "TetoStudyBuddy/0.8 (local desktop companion)",
+      },
+    });
+  } catch (error) {
+    if (error && (error.name === "AbortError" || error.code === "ABORT_ERR")) {
+      throw new Error("The model search stopped before Sketchfab answered.");
+    }
+    throw new Error("Could not reach Sketchfab — check the Internet connection.");
+  }
+  if (response.status === 429) throw new Error("Sketchfab is rate-limiting searches. Wait a few seconds and try again.");
+  if (!response.ok) throw new Error(`Sketchfab answered HTTP ${response.status}. Try again in a moment.`);
+
+  let payload;
+  try { payload = await response.json(); }
+  catch { throw new Error("Sketchfab returned a response that could not be read."); }
+
+  const results = Array.isArray(payload?.results)
+    ? payload.results.map(normalizeSketchfabModel).filter(Boolean)
+    : [];
+  let next = null;
+  if (payload?.next) {
+    try { next = modelSearchCursor(new URL(payload.next).searchParams.get("cursor")); }
+    catch { next = null; }
+  }
+  const total = Number.isFinite(payload?.totalCount) ? Number(payload.totalCount) : null;
+  return {
+    results,
+    next,
+    total: total ?? (Number.isFinite(payload?.total_count) ? Number(payload.total_count) : null),
+    pageUrl: query
+      ? `https://sketchfab.com/search?q=${encodeURIComponent(query)}&type=models`
+      : "https://sketchfab.com/3d-models/popular",
+  };
+}
+
 exports.activate = async function activate(ctx) {
   const dataDir = ctx.dataDirectory;
   const cacheDir = path.join(dataDir, "cache");
@@ -1159,6 +1274,54 @@ exports.activate = async function activate(ctx) {
       voice: result.engine === "edge" ? edgeVoice : result.engine === "rvc" ? "rvc" : result.engine === "fish" ? `fish:${fishVoice}` : id,
       ...(fallbackReason ? { fallbackReason } : {}),
     };
+  });
+
+  ctx.handle("models.search", async (input) => {
+    abortIfNeeded(ctx.signal);
+    const query = modelSearchText(input?.query, 80);
+    const cursor = modelSearchCursor(input?.cursor);
+    const downloadable = input?.downloadable === true;
+    const animated = input?.animated === true;
+    const key = JSON.stringify([query, cursor, downloadable, animated]);
+
+    const cached = modelSearchCache.get(key);
+    if (cached && Date.now() - cached.at < MODEL_SEARCH_CACHE_MS) {
+      return { ...cached.value, cached: true };
+    }
+
+    // A user-facing search must never hang the dialog: the request owns its
+    // own timeout and also aborts with the plugin.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), MODEL_SEARCH_TIMEOUT_MS);
+    const forwardAbort = () => controller.abort();
+    ctx.signal.addEventListener("abort", forwardAbort, { once: true });
+    try {
+      const page = await sketchfabModelSearch({
+        query, cursor, downloadable, animated, signal: controller.signal,
+      });
+      abortIfNeeded(ctx.signal);
+      const value = {
+        query,
+        results: page.results,
+        next: page.next,
+        total: page.total,
+        source: { id: "sketchfab", label: "Sketchfab", url: page.pageUrl },
+        fetchedAt: new Date().toISOString(),
+      };
+      modelSearchCache.set(key, { at: Date.now(), value });
+      if (modelSearchCache.size > MODEL_SEARCH_CACHE_MAX) {
+        modelSearchCache.delete(modelSearchCache.keys().next().value);
+      }
+      return { ...value, cached: false };
+    } catch (error) {
+      if (controller.signal.aborted && !ctx.signal.aborted) {
+        throw new Error("Sketchfab took too long to answer. Try again.");
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      ctx.signal.removeEventListener("abort", forwardAbort);
+    }
   });
 
   return async () => {

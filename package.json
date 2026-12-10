@@ -1,6 +1,6 @@
 {
   "name": "teto-study-buddy",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "Standalone Teto LearnHarness companion with a VRM stage and local RVC voice",
