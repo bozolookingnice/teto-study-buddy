@@ -56,6 +56,17 @@ export class GameCore {
   comfort(id) { return this.exports.villager_comfort(id); }
   inventory(item) { return this.exports.inventory(item); }
   placement(id, slot) { return this.exports.placement(id, slot); }
+  equipment(id, slot) { return this.exports.equipment?.(id, slot) ?? -1; }
+  equip(id, item, slot) { return this.exports.equip?.(id, item, slot) ?? 0; }
+  unequip(id, slot) { return this.exports.unequip?.(id, slot) ?? 0; }
+  gift(id, item) { return this.exports.gift?.(id, item) ?? 0; }
+  get stamps() { return this.exports.stamps?.() ?? 0; }
+  get visitorStatus() { return this.exports.visitor_status?.() ?? 0; }
+  get visitorRequest() { return this.exports.visitor_request?.() ?? 0; }
+  get visitor() { return { status: this.visitorStatus, request: this.visitorRequest }; }
+  completeVisitor() { return this.exports.visitor_complete?.() ?? 0; }
+  spawnVisitor(day = 0) { return this.exports.visitor_spawn?.(day) ?? 0; }
+  dailyReset(day = 0) { return this.exports.daily_reset?.(day) ?? 0; }
 
   snapshot() {
     const villagers = [];
@@ -64,6 +75,7 @@ export class GameCore {
         energy: this.energy(id), fullness: this.fullness(id), social: this.social(id),
         bond: this.bond(id),
         placements: Array.from({ length: 9 }, (_, slot) => this.placement(id, slot)),
+        equipment: Array.from({ length: 4 }, (_, slot) => this.equipment(id, slot)),
       });
     }
     return {
@@ -71,6 +83,10 @@ export class GameCore {
       wallet: this.wallet,
       dayPetals: this.dayPetals,
       levelsPaid: this.levelsPaid,
+      day: this.exports.day?.() ?? 0,
+      visitorStatus: this.visitorStatus,
+      visitorRequest: this.visitorRequest,
+      stamps: this.stamps,
       villagers,
       inventory: Array.from({ length: ITEM_COUNT }, (_, item) => this.inventory(item)),
     };
@@ -82,14 +98,22 @@ export class GameCore {
     for (const villager of Array.isArray(snapshot.villagers) ? snapshot.villagers.slice(0, 8) : []) {
       const id = this.addVillager(0, 0);
       this.exports.set_needs(id, Number(villager.energy) || 70, Number(villager.fullness) || 70, Number(villager.social) || 70);
+      if (Number.isFinite(villager.bond)) this.exports.set_bond?.(id, Math.max(0, villager.bond));
+      for (let slot = 0; slot < 4; slot += 1) {
+        const item = villager.equipment?.[slot];
+        if (Number.isInteger(item) && item >= 0) this.exports.set_equipment?.(id, slot, item);
+      }
       for (let slot = 0; slot < 9; slot += 1) {
         const item = villager.placements?.[slot];
         if (Number.isInteger(item) && item >= 0) this.exports.set_placement(id, slot, item);
       }
     }
     if (Number.isFinite(snapshot.wallet)) this.exports.set_wallet(Math.max(0, Math.floor(snapshot.wallet)));
+    if (Number.isFinite(snapshot.day)) this.exports.set_day?.(Math.max(0, Math.floor(snapshot.day)));
     if (Number.isFinite(snapshot.dayPetals)) this.exports.set_day_petals(Math.max(0, Math.floor(snapshot.dayPetals)));
     if (Number.isFinite(snapshot.levelsPaid)) this.exports.set_levels_paid(Math.max(0, Math.floor(snapshot.levelsPaid)));
+    if (Number.isFinite(snapshot.stamps)) this.exports.set_stamps?.(Math.max(0, Math.floor(snapshot.stamps)));
+    if (Number.isFinite(snapshot.visitorStatus)) this.exports.set_visitor?.(Math.max(0, Math.floor(snapshot.visitorStatus)), Math.max(0, Math.floor(snapshot.visitorRequest) || 0));
     for (let item = 0; item < ITEM_COUNT; item += 1) {
       const count = snapshot.inventory?.[item];
       if (Number.isFinite(count)) this.exports.set_inventory(item, Math.max(0, Math.floor(count)));

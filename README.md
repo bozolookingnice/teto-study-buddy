@@ -127,3 +127,17 @@ npm run build:wasm
 ```
 
 The WASM core owns the Chibi Haven wallet, study petals, shop purchases, companion needs/moods, movement and chapter state. The plugin UI, lesson highlighting, voice and host integration remain DOM/JS because LearnHarness plugin surfaces are DOM modules; the 3D renderer remains three.js/WebGL. Rebuild the WASM with `npm run build:wasm` after changing the Rust core.
+
+## Chibi Haven life-sim
+
+The village is a small local life-sim:
+
+- **Page Petals (✿)** are earned by completing reading sentences, levels and streaks. Repeats and the daily cap are guarded in WASM.
+- **Shop:** 18 items across furniture, clothing, food, toys and decor.
+- **Bag:** place furniture/decor/toys in nine cottage anchors, equip clothing, feed or gift items.
+- **Care:** call, talk, play, nap and feed each companion; energy, fullness, social, mood, comfort and bond are simulated in the WASM core.
+- **Visitors:** one deterministic daily visitor request; completing it grants a stamp and an item, never currency.
+- **Chapters:** five chapters unlock from placements, comfort, residents and visitor stamps.
+- **Local save:** `life.json` in the plugin data directory. No network, no cloud, no LLM dialogue.
+
+The 3D village, companion models, houses and decoration props are rendered with three.js/WebGL; the DOM supplies the shop, bag, care and visitor panels.

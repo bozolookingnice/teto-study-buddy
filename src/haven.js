@@ -124,7 +124,9 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
       </div>
       <div class="teto-haven__tools">
         <span class="teto-haven__wallet" data-role="wallet" title="Page Petals earned by studying">✿ 0</span>
+        <span class="teto-haven__chapter" data-role="chapter"></span>
         <span class="teto-haven__count" data-role="count"></span>
+        <button type="button" class="teto-btn teto-btn--ghost" data-act="inventory">Bag</button>
         <button type="button" class="teto-btn teto-btn--ghost" data-act="shop">Shop</button>
         <button type="button" class="teto-btn teto-btn--primary" data-act="add">Add model</button>
       </div>
@@ -142,6 +144,8 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
         </div>
       </div>
       <div class="teto-haven__status" data-role="status" role="status" aria-live="polite"></div>
+      <div class="teto-haven__chapter-card" data-role="chapter-card"></div>
+      <div class="teto-haven__visitor" data-role="visitor" hidden></div>
     </div>
     <footer class="teto-haven__footer">
       <div class="teto-haven__roster" data-role="roster"></div>
@@ -157,12 +161,21 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
       </div>
       <div class="teto-haven__shop-grid" data-role="shop-grid"></div>
     </div>
-    <div class="teto-haven__care" data-role="care" hidden></div>`;
+    <div class="teto-haven__care" data-role="care" hidden></div>
+    <div class="teto-haven__inventory" data-role="inventory" hidden>
+      <div class="teto-haven__shop-head"><strong>Your Bag</strong><button type="button" data-act="close-inventory" aria-label="Close bag">×</button></div>
+      <div class="teto-haven__inventory-grid" data-role="inventory-grid"></div>
+    </div>`;
   container.append(shell);
 
   const canvas = shell.querySelector("canvas");
   const countEl = shell.querySelector('[data-role="count"]');
   const walletEl = shell.querySelector('[data-role="wallet"]');
+  const chapterEl = shell.querySelector('[data-role="chapter"]');
+  const chapterCard = shell.querySelector('[data-role="chapter-card"]');
+  const visitorEl = shell.querySelector('[data-role="visitor"]');
+  const inventoryEl = shell.querySelector('[data-role="inventory"]');
+  const inventoryGrid = shell.querySelector('[data-role="inventory-grid"]');
   const statusEl = shell.querySelector('[data-role="status"]');
   const rosterEl = shell.querySelector('[data-role="roster"]');
   const selectedEl = shell.querySelector('[data-role="selected"]');
@@ -184,11 +197,108 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
     ["Door Wreath", 22, "Decor", "decor"], ["String Lights", 30, "Decor", "decor"],
   ];
 
+  const SLOT_NAMES = ["Floor left", "Floor right", "Wall", "Window", "Shelf", "Door", "Garden", "Roof", "Extra"];
+  const EQUIP_NAMES = ["Head", "Face", "Body", "Feet"];
+  const ITEM_SLOTS = {
+    0: [0, 1], 1: [2], 2: [0, 1], 3: [0, 1], 4: [3],
+    12: [0, 1], 13: [6], 14: [4], 15: [3, 6], 16: [5], 17: [7],
+  };
+  const EQUIP_SLOT = { 5: 0, 7: 3, 6: 2, 8: 1 };
+  const VISITOR_REQUESTS = ["A warm bite — feed any companion", "A cozy corner — comfort above 30", "Playtime — play with a companion", "Green thumb — place a garden or window item"];
+
   function petals() { return game ? game.wallet : 0; }
   function renderWallet() {
     if (walletEl) walletEl.textContent = `✿ ${petals()}`;
   }
   function save() { void onSave?.(); }
+
+  function slotForItem(item) {
+    const slots = ITEM_SLOTS[item] || [];
+    if (!selected || !game) return -1;
+    return slots.find((slot) => game.placement(selected.index, slot) < 0) ?? slots[0] ?? -1;
+  }
+
+  function renderChapter() {
+    if (!game) { if (chapterEl) chapterEl.textContent = ""; return; }
+    const chapter = game.chapter;
+    if (chapterEl) chapterEl.textContent = `Ch. ${chapter}`;
+    if (chapterCard) {
+      chapterCard.textContent = `Chapter ${chapter}${chapter < 5 ? " · keep building" : " · festival unlocked"}`;
+    }
+  }
+
+  function renderVisitor() {
+    if (!game || !visitorEl) return;
+    const status = game.visitorStatus;
+    visitorEl.hidden = status === 0;
+    if (status === 0) return;
+    const request = VISITOR_REQUESTS[game.visitorRequest] || "A visitor is waiting";
+    visitorEl.innerHTML = status === 2
+      ? `<strong>Visitor</strong><span>Request complete · ✿ stamp earned</span>`
+      : `<strong>Visitor</strong><span>${request}</span><button type="button" data-act="complete-visit">Complete</button>`;
+    visitorEl.querySelector('[data-act="complete-visit"]')?.addEventListener("click", () => {
+      if (!game.completeVisitor()) return;
+      renderVisitor(); renderChapter(); renderWallet(); save();
+    });
+  }
+
+  function renderInventory() {
+    if (!inventoryGrid) return;
+    inventoryGrid.replaceChildren();
+    if (!game) return;
+    for (let index = 0; index < ITEMS.length; index += 1) {
+      const count = game.inventory(index);
+      if (!count) continue;
+      const [name, , category] = ITEMS[index];
+      const row = document.createElement("div");
+      row.className = "teto-haven__inv-row";
+      row.innerHTML = `<span><strong>${name}</strong><em>${category} · ×${count}</em></span>`;
+      const actions = document.createElement("div");
+      actions.className = "teto-haven__inv-actions";
+      if (EQUIP_SLOT[index] !== undefined) {
+        const button = document.createElement("button");
+        button.textContent = `Equip ${EQUIP_NAMES[EQUIP_SLOT[index]]}`;
+        button.disabled = !selected;
+        button.addEventListener("click", () => {
+          if (!selected || !game.equip(selected.index, index, EQUIP_SLOT[index])) return;
+          renderInventory(); renderCare(); save();
+        });
+        actions.append(button);
+      } else if ([9, 10, 11].includes(index)) {
+        const button = document.createElement("button");
+        button.textContent = "Feed";
+        button.disabled = !selected;
+        button.addEventListener("click", () => {
+          if (!selected || !game.interact(selected.index, 3, index)) return;
+          renderInventory(); renderCare(); save();
+        });
+        actions.append(button);
+      } else {
+        const place = document.createElement("button");
+        place.textContent = "Place";
+        place.disabled = !selected || slotForItem(index) < 0;
+        place.addEventListener("click", () => {
+          const slot = slotForItem(index);
+          if (!selected || slot < 0 || !game.place(selected.index, index, slot)) return;
+          refreshDecor(selected);
+          renderInventory(); renderCare(); save();
+        });
+        actions.append(place);
+      }
+      const gift = document.createElement("button");
+      gift.textContent = "Gift";
+      gift.disabled = !selected || [9, 10, 11].includes(index);
+      gift.addEventListener("click", () => {
+        if (!selected || !game.gift(selected.index, index)) return;
+        renderInventory(); renderCare(); save();
+      });
+      actions.append(gift);
+      row.append(actions);
+      inventoryGrid.append(row);
+    }
+    if (!inventoryGrid.children.length) inventoryGrid.innerHTML = `<p class="teto-haven__inv-empty">Your bag is empty. Study to earn ✿ and visit the shop.</p>`;
+  }
+
 
   function renderShop() {
     shopGrid.replaceChildren();
@@ -224,14 +334,34 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
       ${need("Fullness", game.fullness(id))}
       ${need("Social", game.social(id))}
       ${need("Mood", game.mood(id))}
+      <div class="teto-haven__care-meta">Comfort ${Math.round(game.comfort(id))} · Bond ${Math.round(game.bond(id))}</div>
       <div class="teto-haven__care-actions">
         <button type="button" data-care="call">Call</button>
         <button type="button" data-care="talk">Talk</button>
         <button type="button" data-care="play">Play</button>
         <button type="button" data-care="nap">Nap</button>
         <button type="button" data-care="feed">Feed</button>
-      </div>`;
+        <button type="button" data-act="bag">Bag</button>
+      </div>
+      <div class="teto-haven__slots">
+        ${SLOT_NAMES.map((slot, index) => {
+          const item = game.placement(id, index);
+          return `<div class="teto-haven__slot"><span>${slot}</span><em>${item >= 0 ? ITEMS[item][0] : "empty"}</em>${item >= 0 ? `<button type="button" data-remove="${index}">Remove</button>` : ""}</div>`;
+        }).join("")}
+      </div>
+      <div class="teto-haven__equipment">${EQUIP_NAMES.map((slot, index) => {
+        const item = game.equipment(id, index);
+        return `<span>${slot}: ${item >= 0 ? ITEMS[item][0] : "—"}</span>`;
+      }).join("")}</div>`;
     careEl.querySelector('[data-act="close-care"]').addEventListener("click", () => { careEl.hidden = true; });
+    careEl.querySelector('[data-act="bag"]')?.addEventListener("click", () => openInventory());
+    for (const button of careEl.querySelectorAll("[data-remove]")) {
+      button.addEventListener("click", () => {
+        if (!game.remove(id, Number(button.dataset.remove))) return;
+        refreshDecor(selected);
+        renderCare(); renderInventory(); save();
+      });
+    }
     for (const button of careEl.querySelectorAll("[data-care]")) {
       button.addEventListener("click", () => {
         const action = { call: 0, play: 1, nap: 2, feed: 3, talk: 4 }[button.dataset.care];
@@ -241,10 +371,16 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
           if (item < 0) { setStatus("Buy a snack in the shop first."); return; }
         }
         if (!game.interact(id, action, item)) { setStatus("That action is not available yet."); return; }
-        renderCare();
-        save();
+        if (action === 4) setStatus(`${selected.name}: ${game.bond(id) >= 40 ? "I'm glad you're here." : "Thanks for studying with me."}`);
+        renderCare(); renderInventory(); renderWallet(); save();
       });
     }
+  }
+
+  function openInventory() {
+    renderInventory();
+    inventoryEl.hidden = false;
+    shopEl.hidden = true;
   }
 
 
@@ -369,6 +505,28 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
   }
 
   function modelHeightFor(index) { return HOUSE_POSITIONS[index % HOUSE_POSITIONS.length]; }
+
+  function refreshDecor(character) {
+    if (!character?.decor) return;
+    for (const child of [...character.decor.children]) {
+      child.geometry?.dispose?.();
+      child.material?.dispose?.();
+      character.decor.remove(child);
+    }
+    const placements = [];
+    for (let slot = 0; slot < 9; slot += 1) placements.push(character.game?.placement?.(character.index, slot) ?? -1);
+    const add = (geometry, color, x, y, z) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
+      mesh.position.set(x, y, z);
+      character.decor.add(mesh);
+    };
+    if (placements[5] >= 0) add(new THREE.TorusGeometry(0.16, 0.045, 8, 18), 0xc45b6c, 0, 0.85, 0.82);
+    if (placements[6] >= 0) {
+      for (let i = 0; i < 5; i += 1) add(new THREE.SphereGeometry(0.07, 8, 6), 0xf3a6bd, -0.45 + i * 0.22, 0.06, 1.0 + (i % 2) * 0.12);
+    }
+    if (placements[7] >= 0) add(new THREE.BoxGeometry(1.4, 0.03, 0.03), 0xffd86a, 0, 2.15, 0.55);
+    if (placements[3] >= 0) add(new THREE.BoxGeometry(0.3, 0.18, 0.14), 0x8fbf7a, 0.62, 0.72, 0.82);
+  }
 
   function addHouse(index, name = "") {
     const [x, z] = modelHeightFor(index);
@@ -513,6 +671,10 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
     group.userData.character = character;
     const houseMesh = addHouse(index, record.name);
     character.house = houseMesh;
+    character.game = game;
+    character.decor = new THREE.Group();
+    character.house.add(character.decor);
+    refreshDecor(character);
     updateRoster();
     setStatus(`${record.name} moved into a cottage.`);
   }
@@ -558,6 +720,9 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
     characters.push(character);
     group.userData.character = character;
     character.house = addHouse(index, record.name);
+    character.game = game;
+    character.decor = new THREE.Group();
+    character.house.add(character.decor);
     updateRoster();
   }
 
@@ -696,8 +861,11 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
   shell.querySelector('[data-act="add"]').addEventListener("click", () => fileInput.click());
   shell.querySelector('[data-act="shop"]').addEventListener("click", () => {
     shopEl.hidden = !shopEl.hidden;
+    inventoryEl.hidden = true;
     if (!shopEl.hidden) { renderWallet(); renderShop(); }
   });
+  shell.querySelector('[data-act="inventory"]').addEventListener("click", () => openInventory());
+  shell.querySelector('[data-act="close-inventory"]').addEventListener("click", () => { inventoryEl.hidden = true; });
   shell.querySelector('[data-act="close-shop"]').addEventListener("click", () => { shopEl.hidden = true; });
   shell.querySelector('[data-act="call"]').addEventListener("click", () => call(selected));
   shell.querySelector('[data-act="play"]').addEventListener("click", () => play(selected));
@@ -726,7 +894,10 @@ export function mountHaven(container, { models = [], game = null, accent = "#e05
   }
   updateRoster();
   renderWallet();
+  renderChapter();
+  renderVisitor();
   renderShop();
+  renderInventory();
   if (!characters.length) setStatus("Add a VRM or GLB to start your haven.");
 
   return () => {

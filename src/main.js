@@ -211,6 +211,15 @@ class App {
       this.onQuestionMutation();
     });
     this.questionObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible" || !this.game) return;
+      const day = localDayNumber();
+      this.game.setDay(day);
+      this.game.dailyReset(day);
+      this.game.spawnVisitor(day);
+      void this.saveGame();
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
 
     // Registrations must be synchronous during activation. Data and assets are
     // hydrated afterwards; views/actions await `ready` when they actually need it.
@@ -237,6 +246,8 @@ class App {
     this.questionTimer = null;
     this.questionObserver?.disconnect();
     this.questionObserver = null;
+    if (this.visibilityHandler) document.removeEventListener("visibilitychange", this.visibilityHandler);
+    this.visibilityHandler = null;
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = null;
     this.inlineReader?.clear();
@@ -938,6 +949,8 @@ class App {
       if (saved) this.game.restore(saved);
       else this.game.init(Date.now());
       this.game.setDay(localDayNumber());
+      this.game.dailyReset(localDayNumber());
+      this.game.spawnVisitor(localDayNumber());
     } catch (error) {
       console.warn("Teto: WASM game core unavailable.", error);
       this.game = null;
