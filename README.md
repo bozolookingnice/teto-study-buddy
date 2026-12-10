@@ -14,16 +14,21 @@ There is no full reader and no Chibi Haven village. Reading happens inline. The 
 - **Leveling:** reading XP, levels, titles and daily streaks using the MEE6-style curve. The current level/title is shown on the home view and the companion badge.
 - **Local only:** no cloud save, no remote profile, no model marketplace account.
 
-## Model library sources
+## Model selector
 
-The built-in searchable library links directly to permissively licensed, browser-fetchable models:
+Double-click the circular companion (or use **Select model** on the home view) to open the model selector.
 
-- [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) — CC0, Kay Lousberg (Knight, Mage, Rogue, Barbarian, Hooded Rogue)
-- [RobotExpressive](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/RobotExpressive) — CC0, Tomás Laulhé / Don McCurdy
-- [Fox](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox) — CC0 model, CC-BY 4.0 rig/animation
-- [Poly Pizza](https://poly.pizza) — Mako (CC0, Quaternius), Chibi Witch (CC0, AliceCassie), Lowpoly Chibi (CC BY 3.0, mehreen1919)
+- Search `spongebob` to see the available fan-made SpongeBob variants:
+  - SpongeBob Classic
+  - SpongeBob Fry Cook
+  - SpongeBob Karate
+  - SpongeBob Cowboy
+- Every card shows the model's real online preview. **Install** downloads the direct GLB when the source allows it; **Open** opens the source page for the others.
+- **Built-in Teto** returns to the original portrait.
+- **Import VRM / GLB** still accepts a local file.
+- The selector is paged and fixed-size: no page or panel scrolling.
 
-Licence and credit are shown on every library card. Imported files stay in the plugin's local data directory (`haven/` and the browser asset store).
+Sources: [Poly Pizza](https://poly.pizza/m/fNyDdkUVVd1) (CC-BY 3.0, direct GLB) and [Sketchfab](https://sketchfab.com/3d-models/low-poly-spongebob-squarepants-1788ef9b785245dd9e2a6628ad01399c) previews (Free Standard / CC Attribution; download from their pages). The SpongeBob character is copyrighted; these are third-party fan models, not official assets.
 
 ## Install / update
 

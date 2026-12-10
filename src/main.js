@@ -931,7 +931,8 @@ class App {
     try {
       const module = await import(this.pluginAssetUrl("model-library.js"));
       const models = (await this.loadHavenModels()).filter((record) => record.blob);
-      module.openModelLibrary(this, { models });
+      const opener = module.openModelSelector ?? module.openModelLibrary;
+      opener(this, { models });
     } catch (error) {
       console.warn("Teto: could not open the companion model library.", error);
     }
@@ -1354,9 +1355,9 @@ class App {
     root.innerHTML = `
       <div class="teto-home__hero">
         <div class="teto-home__hero-copy">
-          <div class="teto-home__eyebrow">LearnHarness companion</div>
+          <div class="teto-home__eyebrow">LearnHarness model</div>
           <h1>Study with your Teto.</h1>
-          <button type="button" class="teto-btn" data-act="models">Change companion model</button>
+          <button type="button" class="teto-btn" data-act="models">Select model</button>
           <div class="teto-home__level" data-role="level"></div>
         </div>
         <div class="teto-home__hero-stage" data-role="stage"></div>
@@ -1439,7 +1440,7 @@ class App {
         <section class="teto-settings__section">
           <h3 class="teto-settings__heading">Character</h3>
           <div class="teto-settings__checks">
-            <label><input type="checkbox" data-role="3d"> Show the 3D companion when one is installed</label>
+            <label><input type="checkbox" data-role="3d"> Show the 3D model when one is installed</label>
             <label><input type="checkbox" data-role="clips"> Play Japanese reaction clips</label>
           </div>
           <div class="teto-settings__actions">

@@ -10,7 +10,7 @@ import {
 const ASSET_LABELS = {
   idle: "Idle loop", talk: "Talking loop", happy: "Happy loop", think: "Thinking loop",
   icon: "Icon / portrait", mouth: "Mouth sprite", model: "3D model (.glb / .vrm)",
-  vrm: "VRM companion", haven: "Haven model",
+  vrm: "VRM model", haven: "Saved model",
   "clip:start": "Start clip", "clip:praise": "Praise clip", "clip:think": "Thinking clip",
   "clip:end": "Finished clip", "clip:error": "Error clip",
 };
@@ -647,7 +647,7 @@ export function open3DDialog(app) {
       status.textContent = `Saved ${file.name}.`;
       void (kind === "vrm" ? loadVrm(file) : load(file));
     });
-    container.append(field("Rigged companion (VRM / GLB)", modelInput, "Overrides the built-in Teto visual. VRM and GLB rigs are supported; GLB animations play."));
+    container.append(field("Rigged model (VRM / GLB)", modelInput, "Overrides the built-in Teto visual. VRM and GLB rigs are supported; GLB animations play."));
 
 
     async function loadMmd(files) {

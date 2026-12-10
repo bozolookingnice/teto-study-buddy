@@ -1,15 +1,42 @@
-/** Searchable companion-model library. Installs real 3D files into the plugin. */
-const CATALOG = [
-  { id: "knight", name: "Knight", tags: "knight warrior armor humanoid chibi adventure", url: "https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/main/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb", license: "CC0 · Kay Lousberg" },
-  { id: "barbarian", name: "Barbarian", tags: "barbarian warrior viking humanoid chibi adventure", url: "https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/main/addons/kaykit_character_pack_adventures/Characters/gltf/Barbarian.glb", license: "CC0 · Kay Lousberg" },
-  { id: "rogue-hooded", name: "Hooded Rogue", tags: "rogue hood thief humanoid chibi adventure", url: "https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/main/addons/kaykit_character_pack_adventures/Characters/gltf/Rogue_Hooded.glb", license: "CC0 · Kay Lousberg" },
-  { id: "mage", name: "Mage", tags: "mage wizard magic robe humanoid chibi adventure", url: "https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/main/addons/kaykit_character_pack_adventures/Characters/gltf/Mage.glb", license: "CC0 · Kay Lousberg" },
-  { id: "rogue", name: "Rogue", tags: "rogue thief hood humanoid chibi adventure", url: "https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/main/addons/kaykit_character_pack_adventures/Characters/gltf/Rogue.glb", license: "CC0 · Kay Lousberg" },
-  { id: "robot", name: "Robot", tags: "robot cute mascot animated friend", url: "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/RobotExpressive/RobotExpressive.glb", license: "CC0 · Tomás Laulhé" },
-  { id: "fox", name: "Fox", tags: "fox animal creature cute animated pet", url: "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Fox/glTF-Binary/Fox.glb", license: "Model CC0 · animation CC-BY 4.0" },
-  { id: "mako", name: "Mako", tags: "shark creature cute animated water friend", url: "https://static.poly.pizza/0b3ab2a2-9944-4672-abb5-0c3d2dcaafb8.glb", license: "CC0 · Quaternius" },
-  { id: "witch", name: "Chibi Witch", tags: "witch hat chibi magic static", url: "https://static.poly.pizza/1544b326-69c5-4be6-a2f9-1773ec937910.glb", license: "CC0 · AliceCassie" },
-  { id: "lowpoly", name: "Lowpoly Chibi", tags: "chibi blank base character lowpoly", url: "https://static.poly.pizza/e5f01c84-0e3c-4fad-930e-2f5ada4dc0b3.glb", license: "CC BY 3.0 · mehreen1919" },
+/** Searchable model selector with real online SpongeBob models. */
+const MODELS = [
+  {
+    id: "spongeboob",
+    name: "Spongebob (Poly Pizza)",
+    tags: "spongebob sponge bob squarepants bikini bottom low poly",
+    preview: "https://static.poly.pizza/c4c9b7db-fa62-4249-825b-db9406a75588.webp",
+    url: "https://static.poly.pizza/c4c9b7db-fa62-4249-825b-db9406a75588.glb",
+    page: "https://poly.pizza/m/fNyDdkUVVd1",
+    license: "CC-BY 3.0 · Justin Galvez",
+    source: "Poly Pizza",
+  },
+  {
+    id: "lowpoly-sketchfab",
+    name: "Low-Poly SpongeBob",
+    tags: "spongebob sponge bob squarepants rigged low poly",
+    preview: "https://media.sketchfab.com/models/1788ef9b785245dd9e2a6628ad01399c/thumbnails/5a5d31ce54434152be9f3f52c402a021/c5cc5292713a470c9ed49588e94b666a.jpeg",
+    page: "https://sketchfab.com/3d-models/low-poly-spongebob-squarepants-1788ef9b785245dd9e2a6628ad01399c",
+    license: "Free Standard · MR.Sasiska",
+    source: "Sketchfab",
+  },
+  {
+    id: "spongebob-squarepants",
+    name: "SpongeBob SquarePants",
+    tags: "spongebob sponge bob squarepants character",
+    preview: "https://media.sketchfab.com/models/f38359179da1439c9a9b42aac1116b10/thumbnails/0ac162e34b3c4af6992c33ee8fc960f9/80cdb45e56d5445ab1a044bf2c69bd20.jpeg",
+    page: "https://sketchfab.com/3d-models/f38359179da1439c9a9b42aac1116b10",
+    license: "CC Attribution",
+    source: "Sketchfab",
+  },
+  {
+    id: "the-spongebob",
+    name: "The SpongeBob Squarepants",
+    tags: "spongebob sponge bob squarepants character",
+    preview: "https://media.sketchfab.com/models/74e87e0af5b2495792d8068d561fd816/thumbnails/6bdf29fd45b246938ba7f0f7ab0ae95f/f61ef16681fc4200b00f2bf4a5b01c46.jpeg",
+    page: "https://sketchfab.com/3d-models/74e87e0af5b2495792d8068d561fd816",
+    license: "CC Attribution",
+    source: "Sketchfab",
+  },
 ];
 
 function el(tag, className = "", text = "") {
@@ -19,15 +46,16 @@ function el(tag, className = "", text = "") {
   return node;
 }
 
-export function openModelLibrary(app, { models = [] } = {}) {
+export function openModelSelector(app, { models = [] } = {}) {
   const ctx = app.ctx;
   let handle;
   const content = (container, signal) => {
+    app.floatingHead?.setSuppressed(true);
     const root = el("div", "teto-models");
-    root.innerHTML = `<div class="teto-models__head"><strong>Companion model</strong><span>Search, install, then it replaces the model in the circle.</span></div>
-      <input class="teto-models__search" type="search" placeholder="Search: knight, mage, fox, robot, chibi…" aria-label="Search companion models">
-      <div class="teto-models__section"><h3>Installed</h3><div data-role="installed" class="teto-models__list"></div></div>
-      <div class="teto-models__section"><h3>Online library</h3><div data-role="catalog" class="teto-models__list"></div></div>
+    root.innerHTML = `<div class="teto-models__head"><strong>Model selector</strong><span>Pick the model shown in the circle.</span></div>
+      <input class="teto-models__search" type="search" placeholder="Search: spongebob, squarepants, low poly…" aria-label="Search SpongeBob models">
+      <div class="teto-models__section"><h3>Saved models</h3><div data-role="installed" class="teto-models__list"></div></div>
+      <div class="teto-models__section"><h3>SpongeBob models online</h3><div data-role="catalog" class="teto-models__list"></div></div>
       <div class="teto-models__actions"><label class="teto-btn teto-btn--ghost">Import VRM / GLB<input type="file" accept=".vrm,.glb,model/gltf-binary" hidden></label><span data-role="status" role="status" aria-live="polite"></span></div>`;
     const installed = root.querySelector('[data-role="installed"]');
     const catalog = root.querySelector('[data-role="catalog"]');
@@ -55,16 +83,24 @@ export function openModelLibrary(app, { models = [] } = {}) {
         button.addEventListener("click", () => use(record));
         row.append(button); installed.append(row);
       }
-      if (!models.length) installed.append(el("p", "teto-models__empty", "No installed models yet."));
     };
     const renderCatalog = () => {
       const query = search.value.trim().toLowerCase();
       catalog.replaceChildren();
-      for (const entry of CATALOG.filter((item) => !query || `${item.name} ${item.tags} ${item.license}`.toLowerCase().includes(query))) {
-        const row = el("div", "teto-models__row");
-        row.innerHTML = `<span><strong>${entry.name}</strong><em>${entry.license}</em></span>`;
-        const button = el("button", "teto-btn teto-btn--small", "Install");
+      for (const entry of MODELS.filter((item) => !query || `${item.name} ${item.tags} ${item.source}`.toLowerCase().includes(query))) {
+        const row = el("div", "teto-models__card");
+        const preview = el("img", "teto-models__preview");
+        preview.src = entry.preview;
+        preview.alt = `${entry.name} preview`;
+        preview.loading = "lazy";
+        const copy = el("div", "teto-models__copy");
+        copy.innerHTML = `<strong>${entry.name}</strong><em>${entry.license} · ${entry.source}</em>`;
+        const button = el("button", "teto-btn teto-btn--small", entry.url ? "Install" : "Open");
         button.addEventListener("click", async () => {
+          if (!entry.url) {
+            window.open(entry.page, "_blank", "noopener,noreferrer");
+            return;
+          }
           button.disabled = true;
           say(`Downloading ${entry.name}…`);
           try {
@@ -81,8 +117,11 @@ export function openModelLibrary(app, { models = [] } = {}) {
             button.disabled = false;
           }
         });
-        row.append(button); catalog.append(row);
+        copy.append(button);
+        row.append(preview, copy);
+        catalog.append(row);
       }
+      if (!catalog.children.length) catalog.append(el("p", "teto-models__empty", "No SpongeBob model matches that search."));
     };
     search.addEventListener("input", renderCatalog);
     file.addEventListener("change", async () => {
@@ -98,9 +137,15 @@ export function openModelLibrary(app, { models = [] } = {}) {
     });
     renderInstalled(); renderCatalog();
     container.append(root);
-    signal.addEventListener("abort", () => root.remove(), { once: true });
-    return () => root.remove();
+    signal.addEventListener("abort", () => {
+      app.floatingHead?.setSuppressed(false);
+      root.remove();
+    }, { once: true });
+    return () => {
+      app.floatingHead?.setSuppressed(false);
+      root.remove();
+    };
   };
-  handle = ctx.ui.openDialog({ title: "Companion model", content }, { signal: app.activationSignal });
+  handle = ctx.ui.openDialog({ title: "Model selector", content }, { signal: app.activationSignal });
   return handle;
 }

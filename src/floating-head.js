@@ -37,9 +37,9 @@ export class FloatingHead {
     const root = document.createElement("div");
     root.className = "teto-chibi";
     root.setAttribute("role", "button");
-    root.setAttribute("aria-label", "Companion — click to pause or continue, double-click for Model Library");
+    root.setAttribute("aria-label", "Teto — click to pause or continue, double-click for Model Library");
     root.tabIndex = 0;
-    root.title = "Companion — click to pause or continue · double-click for Model Library";
+    root.title = "Teto — click to pause or continue · double-click for Model Library";
     root.innerHTML = `
       <div class="teto-chibi__bubble" hidden></div>
       <div class="teto-chibi__stage">
@@ -101,7 +101,7 @@ export class FloatingHead {
           if (this.disposed) return;
           this.root?.classList.remove("is-3d");
           this.root?.classList.add("is-fallback");
-          console.warn("Teto chibi: 3D companion unavailable.", message);
+          console.warn("Teto chibi: 3D model unavailable.", message);
         },
       };
       impl = model?.blob
@@ -112,7 +112,7 @@ export class FloatingHead {
       impl.setMouth(this.level);
     } catch (error) {
       this.root?.classList.add("is-fallback");
-      console.warn("Teto chibi: 3D companion unavailable.", error);
+      console.warn("Teto chibi: 3D model unavailable.", error);
     }
   }
 
